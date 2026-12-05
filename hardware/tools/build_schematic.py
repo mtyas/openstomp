@@ -267,22 +267,69 @@ def output_sheet():
     s.text("Relay driver", 305, 130, 1.27)
     return s
 
-# ------------------------------------------------------------------ POWER (stub)
+# ------------------------------------------------------------------ POWER
 def power():
-    s = sheet("power.kicad_sch", "Power: STUB, regulators not yet captured")
-    s.text("POWER SHEET NOT YET CAPTURED.\n"
-           "This sheet only marks the rails as driven so ERC is meaningful on the other sheets. Needed here, per the spec:\n"
-           "9 V DC jack, polyfuse, reverse-polarity FET, TVS, 9V -> 5V buck, USB VBUS diode-OR, 3V3 digital, low-noise 3V3 analog,\n"
-           "filtered +5VA for the codec, VMID bias, relay rail. Part choices are still open (see hardware/docs/01-schematic-spec.md).", 25, 20, 1.8)
-    for i, net in enumerate(("+3V3D", "+3V3A", "+5VA", "+5V", "+9VA", "VBUS", "GND")):
-        x, y = 40.64 + i * 30.48, 91.44
+    s = sheet("power.kicad_sch", "Power: 9 V input, 5 V buck, 3.3 V LDO, filtered analog rails, USB OR-ing")
+    s.text("9 V DC (centre-negative: tip = GND, sleeve = +9 V) -> 500 mA polyfuse -> P-FET reverse-polarity protection -> 12 V TVS -> +9V_IN.\n"
+           "+9V_IN -> AP63205 buck (fixed 5 V, 2 A, 3.8-32 V in; L 4.7u, 10u in, 2x22u out, 100n boot: the datasheet's recommended set for 5 V) -> +5V_BUCK.\n"
+           "+5V = OR of +5V_BUCK and USB VBUS through two Schottkys (no back-feed). Each drop is about 0.3-0.4 V, so the +5V rail is about 4.6 V\n"
+           "[verify: USB-only operation can fall below the codec's 4.5 V minimum]. +3V3D from an AP2112K-3.3 (600 mA, ceramic-stable) [verify against WiFi peaks].\n"
+           "Analog rails are ferrite-filtered branches: +9VA (op-amps), +5VA (codec VCC), +3V3A (ADS1115, pots). A dedicated low-noise LDO can replace a ferrite later.\n"
+           "Rail sequencing and a power-good signal are not implemented.", 25, 15, 1.27)
+    # --- input
+    s.place("Connector:Barrel_Jack", "J8", "DC 9V centre-neg", "Connector_BarrelJack:BarrelJack_Horizontal", 40, 80,
+            {"1": "GND", "2": "+9V_RAW"})
+    s.two("Device:Polyfuse", "F1", "500mA hold", "Fuse:Fuse_1206_3216Metric", 70, 70, "+9V_RAW", "+9V_F")
+    s.place("Transistor_FET:AO3401A", "Q2", "AO3401A", "Package_TO_SOT_SMD:SOT-23", 100, 80,
+            {"1": "Q2_G", "3": "+9V_F", "2": "+9V_IN"})
+    s.two(R, ref("R"), "100k", FR, 85, 100, "Q2_G", "GND")
+    s.place("Device:D_Zener", ref("D"), "10V", "Diode_SMD:D_SOD-123", 115, 100, {"1": "+9V_IN", "2": "Q2_G"})
+    s.text("P-FET in the positive line: drain on the input side, source toward the load, gate to GND. Wrong polarity blocks it (body diode reversed).\n"
+           "10 V zener limits gate-source (the AO3401A is rated +/-12 V) [verify].", 55, 112, 1.27)
+    s.place("Diode:SMAJ12A", ref("D"), "SMAJ12A", "Diode_SMD:D_SMA", 130, 100, {"1": "+9V_IN", "2": "GND"})
+    s.place(CP, ref("C"), "100u 25V", "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm", 145, 100, {"1": "+9V_IN", "2": "GND"})
+    # --- buck
+    s.place("Regulator_Switching:AP63205WU", "U8", "AP63205WU", "Package_TO_SOT_SMD:TSOT-23-6", 200, 80,
+            {"3": "+9V_IN", "2": "+9V_IN", "4": "GND", "5": "BUCK_SW", "6": "BUCK_BST", "1": "+5V_BUCK"})
+    s.two(C, ref("C"), "10u 25V", "Capacitor_SMD:C_1206_3216Metric", 175, 100, "+9V_IN", "GND")
+    s.two(C, ref("C"), "100n", FC, 187, 100, "+9V_IN", "GND")
+    s.two(C, ref("C"), "100n", FC, 225, 60, "BUCK_BST", "BUCK_SW")
+    s.two("Device:L", "L1", "4.7u 2A+", "Inductor_SMD:L_Taiyo-Yuden_NR-60xx", 245, 60, "BUCK_SW", "+5V_BUCK")
+    s.two(C, ref("C"), "22u", "Capacitor_SMD:C_1206_3216Metric", 262, 100, "+5V_BUCK", "GND")
+    s.two(C, ref("C"), "22u", "Capacitor_SMD:C_1206_3216Metric", 275, 100, "+5V_BUCK", "GND")
+    s.text("AP63205: EN tied to VIN (automatic start), FB to the output (fixed-output part). Inductor DC rating at least 35 % above the load (datasheet).", 170, 120, 1.27)
+    # --- 5 V OR
+    s.place("Device:D_Schottky", ref("D"), "SS14", "Diode_SMD:D_SMA", 300, 70, {"2": "+5V_BUCK", "1": "+5V"})
+    s.place("Device:D_Schottky", ref("D"), "SS14", "Diode_SMD:D_SMA", 300, 90, {"2": "VBUS", "1": "+5V"})
+    s.place(CP, ref("C"), "100u", "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm", 320, 100, {"1": "+5V", "2": "GND"})
+    s.two(C, ref("C"), "100n", FC, 332, 100, "+5V", "GND")
+    # --- 3V3 digital
+    s.place("Regulator_Linear:AP2112K-3.3", "U9", "AP2112K-3.3", "Package_TO_SOT_SMD:SOT-23-5", 60, 190,
+            {"1": "+5V", "3": "+5V", "2": "GND", "5": "+3V3D"}, nc=("4",))
+    s.two(C, ref("C"), "1u", FC, 35, 205, "+5V", "GND")
+    s.two(C, ref("C"), "1u", FC, 95, 205, "+3V3D", "GND")
+    s.text("+3V3D: EN tied to VIN. 1u ceramics at the LDO; 220u bulk and decoupling sit on the MCU sheet.", 25, 175, 1.27)
+    # --- analog filtered rails
+    for i, (src, dst, bulk, label) in enumerate((("+9V_IN", "+9VA", "100u", "op-amp rail"), ("+5V", "+5VA", "10u", "codec VCC"), ("+3V3D", "+3V3A", "10u", "ADS1115 and pots"))):
+        x = 150 + i * 55
+        s.two("Device:FerriteBead", ref("FB"), "600R@100MHz 1A", "Inductor_SMD:L_0805_2012Metric", x, 190, src, dst)
+        if bulk == "100u":
+            s.place(CP, ref("C"), "100u 16V", "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm", x + 15, 205, {"1": dst, "2": "GND"})
+        else:
+            s.two(C, ref("C"), "10u", FC8, x + 15, 205, dst, "GND")
+        s.two(C, ref("C"), "100n", FC, x + 27, 205, dst, "GND")
+        s.text(label, x - 5, 170, 1.27)
+    # --- rails driven by a passive path get a power flag
+    for i, net in enumerate(("GND", "+9V_IN", "+5V", "+5VA", "+9VA", "+3V3A", "VBUS")):
+        x, y = 40.64 + i * 30.48, 259.08
         s._symbol("power:PWR_FLAG", f"#FLG0{i + 1}", "PWR_FLAG", "", x, y, power=True)
         s.label(net, x, y, 90)
+    s.text("Power flags: these nets are fed through passive parts (ferrites, diodes, FET, jack), so ERC needs them marked as driven.", 25, 245, 1.27)
     return s
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    sheets = [("Power (stub)", power()), ("MCU", mcu()), ("Codec", codec()), ("Input", input_sheet()), ("Output", output_sheet()), ("Controls", controls())]
+    sheets = [("Power", power()), ("MCU", mcu()), ("Codec", codec()), ("Input", input_sheet()), ("Output", output_sheet()), ("Controls", controls())]
     meta = []
     for name, sh in sheets:
         with open(os.path.join(OUT, sh.filename), "w", encoding="utf-8", newline="\n") as fh:

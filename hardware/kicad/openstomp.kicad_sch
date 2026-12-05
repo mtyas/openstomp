@@ -6,7 +6,7 @@
 
 (text "OpenStomp rev A: schematic capture in progress.\nSee hardware/README.md for what is and is not captured." (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.5 2.5)) (justify left top)) (uuid "997f3894-fa74-5534-b653-24be7a62953e"))
 (sheet (at 25.4 50.8) (size 60 15.24) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (fields_autoplaced yes) (stroke (width 0.1524) (type solid)) (fill (color 0 0 0 0.0)) (uuid "3dcf525b-85b1-5cf8-8b53-2d7a9b442355")
-(property "Sheetname" "Power (stub)" (at 25.4 50.1 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
+(property "Sheetname" "Power" (at 25.4 50.1 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
 (property "Sheetfile" "power.kicad_sch" (at 25.4 67.3 0) (effects (font (size 1.27 1.27)) (justify left top)))
 (instances (project "openstomp" (path "/3978f519-932c-54dd-b15d-c44b469b62cf" (page "2"))))
 )
