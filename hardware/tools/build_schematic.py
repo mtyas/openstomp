@@ -95,18 +95,19 @@ def codec():
                   "V_{IN}L": "ADC_INL", "V_{IN}R": "ADC_INR",
                   "LRCK1": "CODEC_LRCK", "LRCK2": "CODEC_LRCK", "BCK1": "CODEC_BCK", "BCK2": "CODEC_BCK",
                   "SCKI1": "CODEC_SCKI", "SCKI2": "CODEC_SCKI", "DIN": "I2S_DOUT", "DOUT": "CODEC_DOUT",
-                  "V_{OUT}L+": "DAC_OUTL_P", "V_{OUT}L-": "DAC_OUTL_N", "V_{OUT}R+": "DAC_OUTR_P", "V_{OUT}R-": "DAC_OUTR_N",
+                  "V_{OUT}L+": "DAC_OUTL_P", "V_{OUT}R+": "DAC_OUTR_P",
                   "V_{COM}": "CODEC_VCOM"},
-            nc=("ZEROL", "ZEROR"))
+            nc=("ZEROL", "ZEROR", "V_{OUT}L-", "V_{OUT}R-"))
     s.text("PCM3060 (TI SLAS533B). I2C control: MODE pin tied to DGND. VCC (analog) is 4.5-5.5 V so it runs from +5VA; VDD (digital) 2.7-3.6 V.\n"
            "ASSUMPTION [verify]: ADC and DAC clock pins (SCKI1/2, BCK1/2, LRCK1/2) tied together for one I2S master.\n"
            "MS/AD pin to GND selects the I2C address [verify the address table].\n"
-           "Output mode (differential or single-ended) is a register setting in I2C mode; all four VOUT pins are brought out.", 25, 20, 1.27)
+           "Outputs are used single-ended on VOUTL+/VOUTR+ with VOUTL-/VOUTR- open (datasheet) [confirm the single-ended register setting in firmware].", 25, 20, 1.27)
     # decoupling
     for i, (net, v) in enumerate((("+5VA", "10u"), ("+5VA", "100n"), ("+3V3D", "10u"), ("+3V3D", "100n"))):
         s.two(C, ref("C"), v, FC8 if v == "10u" else FC, 40 + i * 12, 60, net, "GND")
-    s.text("Supply decoupling at the pins. Reference voltage: VCOM bypass below [verify value in datasheet].", 30, 48, 1.27)
+    s.text("Supply decoupling at the pins. VCOM bypass: 10u + 100n (datasheet recommends 0.1u ceramic + 10u electrolytic).", 30, 48, 1.27)
     s.two(C, ref("C"), "10u", FC8, 40, 90, "CODEC_VCOM", "GND")
+    s.two(C, ref("C"), "100n", FC, 52, 90, "CODEC_VCOM", "GND")
     # clock/data series resistors (ESP32 is the I2S master)
     for i, (src, dst) in enumerate((("I2S_MCLK", "CODEC_SCKI"), ("I2S_BCLK", "CODEC_BCK"), ("I2S_WS", "CODEC_LRCK"))):
         s.two(R, ref("R"), "33", FR, 40 + i * 12, 130, src, dst)
@@ -156,6 +157,116 @@ def controls():
     s.text("Status LEDs (current set by the 1k series resistor: about 1 mA at 3.3 V; adjust for the LED chosen).", 175, 205, 1.27)
     return s
 
+# ------------------------------------------------------------------ INPUT
+FD = "Diode_SMD:D_SOD-123"
+FSJ = "Jumper:SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm"
+FCP = "Capacitor_THT:CP_Radial_D5.0mm_P2.00mm"
+FCF = "Capacitor_THT:C_Rect_L7.2mm_W2.5mm_P5.00mm_FKS2_FKP2_MKS2_MKP2"
+CP, SJ = "Device:C_Polarized", "Jumper:SolderJumper_2_Open"
+OPA, JACK = "Amplifier_Operational:OPA1678", "Connector_Audio:AudioJack2_Switch"
+FJACK = "Connector_Audio:Jack_6.35mm_Neutrik_NMJ4HCD2_Horizontal"
+FOP = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+
+def opamp_power(s, ref_, value, x, y):
+    s.place(OPA, ref_, value, FOP, x, y, {"8": "+9VA", "4": "GND"}, unit=3)
+    s.two(C, ref("C"), "100n", FC, x + 20, y - 5, "+9VA", "GND")
+    s.two(C, ref("C"), "10u", FC8, x + 32, y - 5, "+9VA", "GND")
+
+def input_sheet():
+    s = sheet("input.kicad_sch", "Instrument input: jacks, buffers, level pads (L and R)")
+    s.text("Per channel: jack tip, 1k + 100p RF filter, 100n film coupling, 1M bias to VMID, 1N4148 clamps (low leakage, a Schottky would load the 1M),\
+"
+           "unity-gain JFET-input op-amp buffer, 100R, level pad (close ONE solder jumper: 0 dB / -10 dB / -20 dB), 4.7u coupling to the codec.\
+"
+           "Right jack is normalled: with nothing in R, the L tip feeds the R buffer. Its sleeve switch drives DET_INR (low = no plug).\
+"
+           "Codec input: about 10k (derived from the datasheet's 4.7u / 3 Hz example) and full scale about 1 Vrms (derived from its 9.1k / 2 Vrms example) [verify both].\
+"
+           "Pad values assume 10k codec load: 22k gives about -10 dB, 91k about -20 dB [tune].", 25, 15, 1.27)
+    for ch, x0 in (("L", 30), ("R", 215)):
+        c = ch
+        jr = "J4" if ch == "L" else "J5"
+        nets = {"S": "GND", "T": f"IN_TIP_{c}"}
+        nc = ["SN"]
+        if ch == "R":
+            nets["TN"] = "IN_TIP_L"; nets["SN"] = "DET_INR"; nc = []
+        else:
+            nc.append("TN")
+        s.place(JACK, jr, f"IN {c}", FJACK, x0, 80, nets, nc=nc)
+        s.two(R, ref("R"), "1k", FR, x0 + 25, 80, f"IN_TIP_{c}", f"IN_F_{c}")
+        s.two(C, ref("C"), "100p", FC, x0 + 38, 95, f"IN_F_{c}", "GND")
+        s.two(C, ref("C"), "100n film", FCF, x0 + 50, 80, f"IN_F_{c}", f"IN_B_{c}")
+        s.two(R, ref("R"), "1M", FR, x0 + 62, 95, f"IN_B_{c}", "VMID")
+        s.place(D, ref("D"), "1N4148W", FD, x0 + 75, 85, {"1": "+9VA", "2": f"IN_B_{c}"})
+        s.place(D, ref("D"), "1N4148W", FD, x0 + 75, 100, {"1": f"IN_B_{c}", "2": "GND"})
+        u = 1 if ch == "L" else 2
+        ins = {"3": f"IN_B_{c}", "2": f"BUF_{c}", "1": f"BUF_{c}"} if u == 1 else {"5": f"IN_B_{c}", "6": f"BUF_{c}", "7": f"BUF_{c}"}
+        s.place(OPA, "U5", "OPA1678", FOP, x0 + 90, 125, ins, unit=u)
+        s.two(R, ref("R"), "100", FR, x0 + 115, 125, f"BUF_{c}", f"PAD_P_{c}")
+        # level pad: close exactly one solder jumper
+        s.place(SJ, ref("JP"), "0 dB", FSJ, x0 + 30, 150, {"1": f"PAD_P_{c}", "2": f"PAD_Q_{c}"})
+        s.two(R, ref("R"), "22k", FR, x0 + 20, 170, f"PAD_P_{c}", f"PAD_A_{c}")
+        s.place(SJ, ref("JP"), "-10 dB", FSJ, x0 + 38, 175, {"1": f"PAD_A_{c}", "2": f"PAD_Q_{c}"})
+        s.two(R, ref("R"), "91k", FR, x0 + 20, 195, f"PAD_P_{c}", f"PAD_B_{c}")
+        s.place(SJ, ref("JP"), "-20 dB", FSJ, x0 + 38, 200, {"1": f"PAD_B_{c}", "2": f"PAD_Q_{c}"})
+        s.place(CP, ref("C"), "4.7u", FCP, x0 + 70, 160, {"1": f"PAD_Q_{c}", "2": f"ADC_IN{c}"})
+    opamp_power(s, "U5", "OPA1678", 120, 225)
+    # VMID reference (the spec puts this on the power sheet; kept here until that sheet exists)
+    s.text("VMID: 9V/2 divider, buffered by a spare op-amp (U7), 47u reservoir behind 47R. Move to the power sheet when that is captured. [verify op-amp stability into 47u]", 215, 215, 1.27)
+    s.two(R, ref("R"), "10k", FR, 215, 235, "+9VA", "VMID_REF")
+    s.two(R, ref("R"), "10k", FR, 215, 255, "VMID_REF", "GND")
+    s.two(C, ref("C"), "10u", FC8, 227, 255, "VMID_REF", "GND")
+    s.place(OPA, "U7", "OPA1678", FOP, 255, 245, {"3": "VMID_REF", "2": "VMID_BUF", "1": "VMID_BUF"}, unit=1)
+    s.place(OPA, "U7", "OPA1678", FOP, 255, 275, {"5": "VMID", "6": "VMID_SPARE", "7": "VMID_SPARE"}, unit=2)
+    s.two(R, ref("R"), "47", FR, 285, 245, "VMID_BUF", "VMID")
+    s.place(CP, ref("C"), "47u", "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm", 300, 255, {"1": "VMID", "2": "GND"})
+    s.two(C, ref("C"), "100n", FC, 312, 255, "VMID", "GND")
+    s.place(OPA, "U7", "OPA1678", FOP, 340, 265, {"8": "+9VA", "4": "GND"}, unit=3)
+    return s
+
+# ------------------------------------------------------------------ OUTPUT
+def output_sheet():
+    s = sheet("output.kicad_sch", "Output: reconstruction filter, buffers, bypass relays, jacks (L and R)")
+    s.text("Codec single-ended output is VOUT+ (VOUT- left open, per datasheet). Per channel: 10u coupling, 1k + 2.2n low-pass (about 72 kHz), 100k bias to VMID,\
+"
+           "op-amp buffer, 10u coupling, 100k bleed, 470R series. Close the solder jumper for instrument level (about -20 dB with the 51R shunt) [tune].\
+"
+           "Relay (non-latching DPDT): unpowered = jack connected to the input tip (true bypass); energised = effect output. Second pole unused.\
+"
+           "One N-FET drives both coils from RELAY_EN, with a gate pull-down (bypass while the MCU boots) and a flyback diode. [verify coil current]", 25, 15, 1.27)
+    for ch, x0 in (("L", 30), ("R", 215)):
+        c = ch
+        s.place(CP, ref("C"), "10u", FCP, x0, 75, {"1": f"OUT_A_{c}", "2": f"DAC_OUT{c}_P"})
+        s.two(R, ref("R"), "1k", FR, x0 + 20, 75, f"OUT_A_{c}", f"OUT_B_{c}")
+        s.two(C, ref("C"), "2.2n", FC, x0 + 32, 90, f"OUT_B_{c}", "GND")
+        s.two(R, ref("R"), "100k", FR, x0 + 44, 60, "VMID", f"OUT_B_{c}")
+        u = 1 if ch == "L" else 2
+        ins = {"3": f"OUT_B_{c}", "2": f"OBUF_{c}", "1": f"OBUF_{c}"} if u == 1 else {"5": f"OUT_B_{c}", "6": f"OBUF_{c}", "7": f"OBUF_{c}"}
+        s.place(OPA, "U6", "OPA1678", FOP, x0 + 65, 85, ins, unit=u)
+        s.place(CP, ref("C"), "10u", FCP, x0 + 90, 75, {"1": f"OBUF_{c}", "2": f"OUT_C_{c}"})
+        s.two(R, ref("R"), "100k", FR, x0 + 102, 95, f"OUT_C_{c}", "GND")
+        s.two(R, ref("R"), "470", FR, x0 + 115, 75, f"OUT_C_{c}", f"OUT_D_{c}")
+        s.two(R, ref("R"), "51", FR, x0 + 128, 95, f"OUT_D_{c}", f"OUT_E_{c}")
+        s.place(SJ, ref("JP"), "-20 dB", FSJ, x0 + 128, 115, {"1": f"OUT_E_{c}", "2": "GND"})
+        k = "K1" if ch == "L" else "K2"
+        s.place("Relay:Relay_DPDT", k, "DPDT 5V", "Relay_THT:Relay_DPDT_Finder_30.22", x0 + 60, 160,
+                {"A1": "+5V", "A2": "RELAY_DRV", "11": f"OUT_JACK_{c}", "14": f"OUT_D_{c}", "12": f"IN_TIP_{c}"}, nc=("21", "22", "24"))
+        jr = "J6" if ch == "L" else "J7"
+        nets = {"S": "GND", "T": f"OUT_JACK_{c}"}
+        nc = ["SN", "TN"]
+        if ch == "R":
+            nets["SN"] = "DET_OUTR"; nc = ["TN"]
+        else:
+            nc = ["SN", "TN"]
+        s.place(JACK, jr, f"OUT {c}", FJACK, x0 + 60, 215, nets, nc=nc)
+    opamp_power(s, "U6", "OPA1678", 120, 255)
+    s.place("Transistor_FET:BSS138", "Q1", "BSS138", "Package_TO_SOT_SMD:SOT-23", 330, 160,
+            {"1": "RELAY_EN", "3": "RELAY_DRV", "2": "GND"})
+    s.two(R, ref("R"), "100k", FR, 315, 175, "RELAY_EN", "GND")
+    s.place(D, ref("D"), "1N4148W", FD, 345, 140, {"1": "+5V", "2": "RELAY_DRV"})
+    s.text("Relay driver", 305, 130, 1.27)
+    return s
+
 # ------------------------------------------------------------------ POWER (stub)
 def power():
     s = sheet("power.kicad_sch", "Power: STUB, regulators not yet captured")
@@ -163,7 +274,7 @@ def power():
            "This sheet only marks the rails as driven so ERC is meaningful on the other sheets. Needed here, per the spec:\n"
            "9 V DC jack, polyfuse, reverse-polarity FET, TVS, 9V -> 5V buck, USB VBUS diode-OR, 3V3 digital, low-noise 3V3 analog,\n"
            "filtered +5VA for the codec, VMID bias, relay rail. Part choices are still open (see hardware/docs/01-schematic-spec.md).", 25, 20, 1.8)
-    for i, net in enumerate(("+3V3D", "+3V3A", "+5VA", "VBUS", "GND")):
+    for i, net in enumerate(("+3V3D", "+3V3A", "+5VA", "+5V", "+9VA", "VBUS", "GND")):
         x, y = 40.64 + i * 30.48, 91.44
         s._symbol("power:PWR_FLAG", f"#FLG0{i + 1}", "PWR_FLAG", "", x, y, power=True)
         s.label(net, x, y, 90)
@@ -171,7 +282,7 @@ def power():
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    sheets = [("Power (stub)", power()), ("MCU", mcu()), ("Codec", codec()), ("Controls", controls())]
+    sheets = [("Power (stub)", power()), ("MCU", mcu()), ("Codec", codec()), ("Input", input_sheet()), ("Output", output_sheet()), ("Controls", controls())]
     meta = []
     for name, sh in sheets:
         with open(os.path.join(OUT, sh.filename), "w", encoding="utf-8", newline="\n") as fh:

@@ -10,3 +10,7 @@ J6,USB-C receptacle,1,Device only. CC1/CC2 5.1k,part not selected
 J7,2.1mm DC jack,1,9V centre-negative,part not selected
 RV1-RV4,10k linear pot,4,Knobs,part not selected
 SW1-SW2,3PDT/SPST stomp switch,2,SW1 bypass,part not selected
+U5-U7,OPA1678 (dual op-amp),3,Input buffers / output buffers / VMID. TL072 as comparison,unverified (stability into VMID reservoir)
+Q1,BSS138,1,Relay coil driver. Check coil current,unverified
+D,1N4148W,7,Clamps (low leakage) and relay flyback,unverified
+JP,Solder jumpers,7,Level pads and output level,n/a

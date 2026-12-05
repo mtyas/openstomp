@@ -10,7 +10,7 @@ NS = uuid.UUID("6f0c1d5e-0b57-4c0e-9a55-0a1b2c3d4e5f")
 def uid(*parts): return str(uuid.uuid5(NS, "/".join(map(str, parts))))
 
 # Supply rails drawn as power symbols: net name -> library power symbol used for the drawing.
-POWER = {"GND": "GND", "+3V3D": "+3V3", "+3V3A": "+3V3", "+5VA": "+5V", "+5V": "+5V", "VBUS": "+5V", "+9V": "+9V"}
+POWER = {"GND": "GND", "+3V3D": "+3V3", "+3V3A": "+3V3", "+5VA": "+5V", "+5V": "+5V", "VBUS": "+5V", "+9V": "+9V", "+9VA": "+9V"}
 FX = "(effects (font (size 1.27 1.27)))"
 FXH = "(effects (font (size 1.27 1.27)) hide)"
 
