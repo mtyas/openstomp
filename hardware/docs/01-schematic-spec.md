@@ -46,7 +46,7 @@ Design notes:
 - **Isolate analog and digital supplies.** `+3V3_A` and `+9V_A` feed only sheets 3, 4 and 5. A ferrite bead plus capacitors separates them from the switching rails.
 - **Current budget.** Idle about 150 mA at 9 V; WiFi bursts raise 3.3 V demand to 300–500 mA `[verify against module datasheet]`. Size U1 and U2 for peaks, and add at least 220 µF bulk on `+3V3_D` to smooth bursts.
 - **Buck input rating.** A 9 V adaptor can deliver more than 9 V unregulated. Choose a buck rated well above that (for example 18 V or higher) `[verify]`.
-- **Codec supply.** The PCM3060 analog and digital supply voltages must come from its datasheet. If the analog section needs 5 V, run it from a filtered `+5V_A` instead of `+3V3_A` `[verify]`. The ESP32 I/O stays at 3.3 V; the codec digital I/O level must match 3.3 V.
+- **Codec supply.** Verified from the PCM3060 datasheet: analog VCC is 4.5-5.5 V, so it runs from a filtered `+5VA`; digital VDD is 2.7-3.6 V from `+3V3_D`. The ESP32 I/O stays at 3.3 V.
 - **USB power.** Diode-OR VBUS into `+5V`. Add a divider (100 kΩ / 47 kΩ) from VBUS to a GPIO to detect USB presence.
 - **Soft start and sequencing.** Enable `+3V3_A` and the relay rail only after `+3V3_D` is stable (use the PG pin or an RC enable delay).
 
