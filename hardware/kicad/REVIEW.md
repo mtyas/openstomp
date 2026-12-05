@@ -62,8 +62,9 @@ Ranked roughly by how likely they are to bite.
    depends on it. The 6.35 mm footprints used are placeholders; the exact jack is not chosen.
 9. **Input surge.** The 12 V TVS (SMAJ12A) will conduct on an unregulated adaptor that idles
    above about 13 V. Fine for a regulated 9 V pedal supply; document the allowed adaptor.
-10. **VMID buffer stability** into a 47u reservoir behind 47 Ohm, and its start-up time, are
-    unchecked. Check with SPICE or on the bench.
+10. **VMID buffer stability** into a 47u reservoir behind 47 Ohm: simulated with a generic op-amp,
+    settles in about 200 ms with no overshoot (see `hardware/sim/RESULTS.md`). Recheck with TI's
+    macromodel or on the bench.
 11. **Relay driver:** one BSS138 for two coils. Coil current depends on the relay chosen
     (Finder 30.22 footprint is a placeholder). Verify current, and that pickup works at 4.6 V.
 12. **Analog rails are ferrite filters,** not low-noise regulators. Audio noise floor is unknown
@@ -71,7 +72,9 @@ Ranked roughly by how likely they are to bite.
 13. **Missing on purpose:** MIDI in/out, the display connector, a status for power-good, rail
     sequencing, programming/test pads for IO3/45/46, USB isolator footprint, ESD on the audio
     jacks, and the second relay pole (unused).
-14. **Layout-dependent items** (ground strategy, antenna keep-out, star points, bulk placement) are
+14. **Output -20 dB jumper raises the low corner to about 31 Hz** (found by SPICE): the 51R shunt
+    follows the 10u coupling capacitor. Use 47u there or move the attenuator ahead of it.
+15. **Layout-dependent items** (ground strategy, antenna keep-out, star points, bulk placement) are
     not addressed because there is no PCB yet. The schematic uses one GND net for analog and
     digital; the plan is to separate them physically in layout.
 
