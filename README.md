@@ -57,6 +57,6 @@ DAW. No hardware exists yet, so latency, CPU and memory figures are labelled est
   nih-plug's VST3 wrapper links `vst3-sys` (GPL-3.0). It is a separate Cargo workspace so that
   feature unification can never pull that code into the other crates. Checked on the built
   files: the CLAP binary contains no VST3 entry point; the VST3 binary contains no CLAP one.
-* `hardware/` (docs and data): no licence chosen yet. A permissive hardware licence such as CERN-OHL-P-2.0 is the likely choice; until one is added, treat these files as all rights reserved. Open an issue to discuss.
+* `hardware/` (docs, data and future design files): `CERN-OHL-P-2.0` (`hardware/LICENSE-CERN-OHL-P-2.0`), a permissive open-hardware licence.
 
 Copyright (c) 2026 mtyas and contributors.

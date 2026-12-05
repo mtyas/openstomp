@@ -12,4 +12,4 @@ and nothing here is tested.** Parts marked `[verify]` or `unverified` still need
 - [03 Enclosure](docs/03-enclosure.md), [04 Datasheet notes](docs/04-datasheet-notes.md)
 - [data/gpio-map.csv](data/gpio-map.csv), [data/bom-draft.csv](data/bom-draft.csv)
 
-Hardware licence: not chosen yet (see the top-level README). Until one is added, treat the hardware files as all rights reserved by the authors.
+Licence: CERN-OHL-P-2.0 (see [LICENSE-CERN-OHL-P-2.0](LICENSE-CERN-OHL-P-2.0)). Copyright (c) 2026 mtyas and contributors.
