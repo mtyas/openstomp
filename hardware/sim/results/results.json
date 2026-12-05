@@ -88,62 +88,62 @@
       "in_b_max": 7.491855641800991
     },
     "5 V peak": {
-      "buf_min": 0.7775928846991708,
-      "buf_max": 8.206725668951918,
-      "in_b_min": -0.44740995097132874,
-      "in_b_max": 9.445977718835008
+      "buf_min": 0.7999580782822711,
+      "buf_max": 8.209291262662347,
+      "in_b_min": -0.4474104474119417,
+      "in_b_max": 9.445965620105044
     }
   },
   "vmid_startup": {
     "Ro=50 ohm": {
-      "final_v": 4.498987513119604,
+      "final_v": 4.498987513117188,
       "overshoot_mv": 0.0,
-      "settle_to_within_2pct_ms": 200.37315146966398
+      "settle_to_within_2pct_ms": 200.35212104912728
     },
     "Ro=100 ohm": {
-      "final_v": 4.498987312914398,
+      "final_v": 4.498987312909344,
       "overshoot_mv": 0.0,
-      "settle_to_within_2pct_ms": 200.38357101066674
+      "settle_to_within_2pct_ms": 200.38847248261828
     },
     "Ro=300 ohm": {
-      "final_v": 4.498987114293962,
+      "final_v": 4.498987114279489,
       "overshoot_mv": 0.0,
-      "settle_to_within_2pct_ms": 200.43310370304528
+      "settle_to_within_2pct_ms": 200.37302525278284
     },
     "Ro=1000 ohm": {
-      "final_v": 4.498987065773866,
+      "final_v": 4.498987065726908,
       "overshoot_mv": 0.0,
-      "settle_to_within_2pct_ms": 200.38179429747862
+      "settle_to_within_2pct_ms": 200.3793320059115
     }
   },
   "output_ac": {
     "1 Mohm amp input, level jumper open": {
-      "gain_1k_db": -0.10215513787627166,
-      "hp_3db_hz": 0.2589906351869333,
-      "lp_3db_hz": 66126.97798556302
+      "gain_1k_db": -0.1020183844764731,
+      "hp_3db_hz": 0.16588434819813686,
+      "lp_3db_hz": 66126.97285545469
     },
     "10 kohm line input, level jumper open": {
-      "gain_1k_db": -0.4970044221537294,
-      "hp_3db_hz": 1.697806200613599,
-      "lp_3db_hz": 66135.6676944079
+      "gain_1k_db": -0.49686798505052643,
+      "hp_3db_hz": 0.41436793821142665,
+      "lp_3db_hz": 66135.48352303734
     },
     "1 Mohm amp input, -20 dB jumper closed": {
-      "gain_1k_db": -20.287590497660204,
-      "hp_3db_hz": 30.757471576554487,
-      "lp_3db_hz": 66287.83859250831
+      "gain_1k_db": -20.283683921075596,
+      "hp_3db_hz": 6.553376795869292,
+      "lp_3db_hz": 66226.896896284
     },
     "10 kohm line input, -20 dB jumper closed": {
-      "gain_1k_db": -20.327065689340568,
-      "hp_3db_hz": 30.772476524085274,
-      "lp_3db_hz": 66287.90943158761
+      "gain_1k_db": -20.323155302916994,
+      "hp_3db_hz": 6.5565503021963485,
+      "lp_3db_hz": 66226.90804530324
     }
   },
   "output_fullscale_10k": {
     "obuf_swing_v": [
-      2.522192886240613,
-      6.477151782483023
+      2.5221928578793116,
+      6.477151810735252
     ],
-    "out_d_peak_v": 1.8920262545576256
+    "out_d_peak_v": 1.889660761150383
   },
-  "output_noise_uVrms_20_20k_buffer_and_resistors": 0.7098419519691961
+  "output_noise_uVrms_20_20k_buffer_and_resistors": 0.7098516661804162
 }

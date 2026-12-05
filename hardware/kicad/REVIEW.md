@@ -72,8 +72,7 @@ Ranked roughly by how likely they are to bite.
 13. **Missing on purpose:** MIDI in/out, the display connector, a status for power-good, rail
     sequencing, programming/test pads for IO3/45/46, USB isolator footprint, ESD on the audio
     jacks, and the second relay pole (unused).
-14. **Output -20 dB jumper raises the low corner to about 31 Hz** (found by SPICE): the 51R shunt
-    follows the 10u coupling capacitor. Use 47u there or move the attenuator ahead of it.
+14. **Output -20 dB jumper raised the low corner to about 31 Hz** (found by SPICE). Fixed: output coupling cap after the buffer is now 47u (corner 6.6 Hz).
 15. **Layout-dependent items** (ground strategy, antenna keep-out, star points, bulk placement) are
     not addressed because there is no PCB yet. The schematic uses one GND net for analog and
     digital; the plan is to separate them physically in layout.

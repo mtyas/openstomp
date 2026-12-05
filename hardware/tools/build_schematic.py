@@ -233,7 +233,7 @@ def output_sheet():
     s = sheet("output.kicad_sch", "Output: reconstruction filter, buffers, bypass relays, jacks (L and R)")
     s.text("Codec single-ended output is VOUT+ (VOUT- left open, per datasheet). Per channel: 10u coupling, 1k + 2.2n low-pass (about 72 kHz), 100k bias to VMID,\
 "
-           "op-amp buffer, 10u coupling, 100k bleed, 470R series. Close the solder jumper for instrument level (about -20 dB with the 51R shunt) [tune].\
+           "op-amp buffer, 47u coupling (keeps the corner low with the 51R shunt), 100k bleed, 470R series. Close the solder jumper for instrument level (about -20 dB with the 51R shunt) [tune].\
 "
            "Relay (non-latching DPDT): unpowered = jack connected to the input tip (true bypass); energised = effect output. Second pole unused.\
 "
@@ -247,7 +247,7 @@ def output_sheet():
         u = 1 if ch == "L" else 2
         ins = {"3": f"OUT_B_{c}", "2": f"OBUF_{c}", "1": f"OBUF_{c}"} if u == 1 else {"5": f"OUT_B_{c}", "6": f"OBUF_{c}", "7": f"OBUF_{c}"}
         s.place(OPA, "U6", "OPA1678", FOP, x0 + 65, 85, ins, unit=u)
-        s.place(CP, ref("C"), "10u", FCP, x0 + 90, 75, {"1": f"OBUF_{c}", "2": f"OUT_C_{c}"})
+        s.place(CP, ref("C"), "47u", FCP, x0 + 90, 75, {"1": f"OBUF_{c}", "2": f"OUT_C_{c}"})
         s.two(R, ref("R"), "100k", FR, x0 + 102, 95, f"OUT_C_{c}", "GND")
         s.two(R, ref("R"), "470", FR, x0 + 115, 75, f"OUT_C_{c}", f"OUT_D_{c}")
         s.two(R, ref("R"), "51", FR, x0 + 128, 95, f"OUT_D_{c}", f"OUT_E_{c}")
