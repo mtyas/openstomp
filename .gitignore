@@ -2,3 +2,8 @@ target/
 *.wav
 /bundled/
 .DS_Store
+*-backups/
+*.bak
+*-cache.lib
+fp-info-cache
+_autosave-*
