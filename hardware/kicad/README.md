@@ -1,5 +1,7 @@
 # KiCad schematic (rev A, draft)
 
+Review findings and open issues: [REVIEW.md](REVIEW.md).
+
 Open `openstomp.kicad_pro` / `openstomp.kicad_sch` in KiCad 9. Hierarchy root plus six sheets (the whole signal and power path is drafted).
 
 | Sheet | State |

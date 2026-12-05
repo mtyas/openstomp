@@ -10,7 +10,7 @@ and nothing here is tested.** Parts marked `[verify]` or `unverified` still need
 - [01 Schematic spec](docs/01-schematic-spec.md): sheets, GPIO map, parts
 - [02 Perfboard front end](docs/02-perfboard-front-end.md): first thing to build
 - [03 Enclosure](docs/03-enclosure.md), [04 Datasheet notes](docs/04-datasheet-notes.md)
-- [kicad/](kicad/README.md): draft schematic, all sheets captured (unreviewed, see its README)
+- [kicad/](kicad/README.md) ([review notes](kicad/REVIEW.md)): draft schematic, all sheets captured (unreviewed, see its README)
 - [data/gpio-map.csv](data/gpio-map.csv), [data/bom-draft.csv](data/bom-draft.csv)
 
 Licence: CERN-OHL-P-2.0 (see [LICENSE-CERN-OHL-P-2.0](LICENSE-CERN-OHL-P-2.0)). Copyright (c) 2026 mtyas and contributors.

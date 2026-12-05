@@ -58,6 +58,10 @@ def mcu():
         s.two(R, ref("R"), "10k", FR, 40 + i * 12, 185, "+3V3D", n)
         s.two(C, ref("C"), "100n", FC, 46 + i * 12, 185, n, "GND")
     s.text("Footswitch pull-ups and 100n debounce (switches are on the controls sheet).", 30, 172, 1.27)
+    # I2C pull-ups (shared by codec and ADS1115)
+    s.two(R, ref("R"), "2.2k", FR, 100, 225, "+3V3D", "I2C_SDA")
+    s.two(R, ref("R"), "2.2k", FR, 112, 225, "+3V3D", "I2C_SCL")
+    s.text("I2C pull-ups, 2.2k to 3V3 [tune].", 95, 212, 1.27)
     # VBUS sense divider
     s.two(R, ref("R"), "100k", FR, 40, 225, "VBUS", "VBUS_SENSE")
     s.two(R, ref("R"), "47k", FR, 40, 240, "VBUS_SENSE", "GND")
@@ -135,7 +139,7 @@ def controls():
         s.two(R, ref("R"), "0", FR, x + 15, 115, f"POT{i + 1}_F", pn)
     s.text("4 knobs: 10k pot across +3V3A/GND, 1k + 100n RC, then ADS1115 channel (the 0R links allow tapping or re-routing the filtered node).", 25, 20, 1.27)
     # expression input: tip = wiper, ring = +V, sleeve = GND (polarity varies between pedals: make it selectable at layout)
-    s.place("Connector_Audio:AudioJack3_SwitchTR", "J3", "EXPRESSION TRS", "Connector_Audio:Jack_6.35mm_Neutrik_NJ3FD-V_Vertical", 40, 180,
+    s.place("Connector_Audio:AudioJack3_SwitchTR", "J3", "EXPRESSION TRS", "Connector_Audio:Jack_6.35mm_Neutrik_NJ5FD-V_Vertical", 40, 180,
             nets={"T": "EXPR_W", "TN": "GND", "R": "+3V3A", "RN": "DET_EXPR", "S": "GND"})
     s.two(R, ref("R"), "100k", FR, 70, 190, "DET_EXPR", "GND")
     s.text("Expression jack: tip = wiper, ring = +3V3A, sleeve = GND. Unplugged, the tip is grounded (clean reading) and the ring\n"
@@ -176,7 +180,7 @@ def input_sheet():
     s = sheet("input.kicad_sch", "Instrument input: jacks, buffers, level pads (L and R)")
     s.text("Per channel: jack tip, 1k + 100p RF filter, 100n film coupling, 1M bias to VMID, 1N4148 clamps (low leakage, a Schottky would load the 1M),\
 "
-           "unity-gain JFET-input op-amp buffer, 100R, level pad (close ONE solder jumper: 0 dB / -10 dB / -20 dB), 4.7u coupling to the codec.\
+           "unity-gain low-bias op-amp buffer (OPA1678: 10 pA typical input bias, 4.5-36 V single supply, per its datasheet), 100R, level pad (exactly one solder jumper closed: 0 dB is bridged by default; cut it and close another for -10 / -20 dB), 4.7u coupling to the codec.\
 "
            "Right jack is normalled: with nothing in R, the L tip feeds the R buffer. Its sleeve switch drives DET_INR (low = no plug).\
 "
@@ -204,7 +208,7 @@ def input_sheet():
         s.place(OPA, "U5", "OPA1678", FOP, x0 + 90, 125, ins, unit=u)
         s.two(R, ref("R"), "100", FR, x0 + 115, 125, f"BUF_{c}", f"PAD_P_{c}")
         # level pad: close exactly one solder jumper
-        s.place(SJ, ref("JP"), "0 dB", FSJ, x0 + 30, 150, {"1": f"PAD_P_{c}", "2": f"PAD_Q_{c}"})
+        s.place("Jumper:SolderJumper_2_Bridged", ref("JP"), "0 dB (bridged)", "Jumper:SolderJumper-2_P1.3mm_Bridged_Pad1.0x1.5mm", x0 + 30, 150, {"1": f"PAD_P_{c}", "2": f"PAD_Q_{c}"})
         s.two(R, ref("R"), "22k", FR, x0 + 20, 170, f"PAD_P_{c}", f"PAD_A_{c}")
         s.place(SJ, ref("JP"), "-10 dB", FSJ, x0 + 38, 175, {"1": f"PAD_A_{c}", "2": f"PAD_Q_{c}"})
         s.two(R, ref("R"), "91k", FR, x0 + 20, 195, f"PAD_P_{c}", f"PAD_B_{c}")
@@ -270,16 +274,16 @@ def output_sheet():
 # ------------------------------------------------------------------ POWER
 def power():
     s = sheet("power.kicad_sch", "Power: 9 V input, 5 V buck, 3.3 V LDO, filtered analog rails, USB OR-ing")
-    s.text("9 V DC (centre-negative: tip = GND, sleeve = +9 V) -> 500 mA polyfuse -> P-FET reverse-polarity protection -> 12 V TVS -> +9V_IN.\n"
+    s.text("9 V DC (centre-negative: tip = GND, sleeve = +9 V) -> 1 A-hold polyfuse -> P-FET reverse-polarity protection -> 12 V TVS -> +9V_IN.\n"
            "+9V_IN -> AP63205 buck (fixed 5 V, 2 A, 3.8-32 V in; L 4.7u, 10u in, 2x22u out, 100n boot: the datasheet's recommended set for 5 V) -> +5V_BUCK.\n"
            "+5V = OR of +5V_BUCK and USB VBUS through two Schottkys (no back-feed). Each drop is about 0.3-0.4 V, so the +5V rail is about 4.6 V\n"
-           "[verify: USB-only operation can fall below the codec's 4.5 V minimum]. +3V3D from an AP2112K-3.3 (600 mA, ceramic-stable) [verify against WiFi peaks].\n"
+           "[verify: USB-only operation can fall below the codec's 4.5 V minimum]. +3V3D from an AP2112K-3.3 (datasheet: 600 mA min, 2.5-6 V in, 1u X7R in/out) [verify against WiFi peaks].\n"
            "Analog rails are ferrite-filtered branches: +9VA (op-amps), +5VA (codec VCC), +3V3A (ADS1115, pots). A dedicated low-noise LDO can replace a ferrite later.\n"
            "Rail sequencing and a power-good signal are not implemented.", 25, 15, 1.27)
     # --- input
     s.place("Connector:Barrel_Jack", "J8", "DC 9V centre-neg", "Connector_BarrelJack:BarrelJack_Horizontal", 40, 80,
             {"1": "GND", "2": "+9V_RAW"})
-    s.two("Device:Polyfuse", "F1", "500mA hold", "Fuse:Fuse_1206_3216Metric", 70, 70, "+9V_RAW", "+9V_F")
+    s.two("Device:Polyfuse", "F1", "1A hold", "Fuse:Fuse_1206_3216Metric", 70, 70, "+9V_RAW", "+9V_F")
     s.place("Transistor_FET:AO3401A", "Q2", "AO3401A", "Package_TO_SOT_SMD:SOT-23", 100, 80,
             {"1": "Q2_G", "3": "+9V_F", "2": "+9V_IN"})
     s.two(R, ref("R"), "100k", FR, 85, 100, "Q2_G", "GND")
