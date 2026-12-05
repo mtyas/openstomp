@@ -1,0 +1,16 @@
+[package]
+name = "openstomp-sdk"
+description = "OpenStomp firmware SDK: the Effect trait, control model, DSP helpers and C ABI export macro."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Host-side features: C ABI export macro, JSON description, real-time allocation checker.
+# Never enabled on the device.
+std = []
+
+[dependencies]
+libm = { workspace = true }

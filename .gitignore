@@ -1,0 +1,4 @@
+target/
+*.wav
+/bundled/
+.DS_Store

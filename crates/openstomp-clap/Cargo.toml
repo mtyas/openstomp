@@ -1,0 +1,21 @@
+[package]
+name = "openstomp-clap"
+description = "OpenStomp emulator as a CLAP plugin and a standalone app (permissive; no VST3 code)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "openstomp-standalone"
+path = "src/main.rs"
+
+[features]
+rt-assert = ["openstomp-plugin-core/rt-assert"]
+
+[dependencies]
+openstomp-plugin-core = { path = "../openstomp-plugin-core" }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["standalone"] }

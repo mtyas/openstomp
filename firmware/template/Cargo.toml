@@ -1,0 +1,13 @@
+[package]
+name = "openstomp-template"
+description = "Starting point for an OpenStomp firmware. `openstomp new` copies this crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openstomp-sdk = { path = "../../crates/openstomp-sdk", features = ["std"] }

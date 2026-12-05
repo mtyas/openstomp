@@ -1,0 +1,14 @@
+[package]
+name = "openstomp-host"
+description = "Runs OpenStomp firmware on a desktop: built-in effects and hot-reloadable firmware libraries."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+openstomp-sdk = { path = "../openstomp-sdk", features = ["std"] }
+openstomp-effects = { path = "../openstomp-effects" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+libloading = { workspace = true }

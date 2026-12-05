@@ -1,0 +1,12 @@
+ref,part,qty,notes,status
+U1,ESP32-S3-WROOM-1-N16R8,1,16MB flash / 8MB octal PSRAM,datasheet checked (pins)
+U2,PCM3060PW (TSSOP-28),1,Stereo codec. VCC 4.5-5.5V analog / VDD 2.7-3.6V digital,datasheet checked (pins/supplies)
+U3,ADS1115,1,4x pot ADC over I2C,unverified
+U4,USBLC6-2SC6,1,USB ESD,unverified
+K1-K2,Non-latching DPDT signal relay (5V coil),2,Bypass when unpowered,part not selected
+J1-J4,6.35mm switched jacks,4,In L/R out L/R,part not selected
+J5,6.35mm TRS jack,1,Expression,part not selected
+J6,USB-C receptacle,1,Device only. CC1/CC2 5.1k,part not selected
+J7,2.1mm DC jack,1,9V centre-negative,part not selected
+RV1-RV4,10k linear pot,4,Knobs,part not selected
+SW1-SW2,3PDT/SPST stomp switch,2,SW1 bypass,part not selected

@@ -1,0 +1,37 @@
+gpio,module_pin,net,notes
+0,27,BOOT,Strapping (weak pull-up). Button to GND + 10k pull-up. Low at reset = ROM download
+1,39,EXPR_ADC,ADC1_CH0. RC filter + clamp
+2,38,SPARE_ADC,ADC1_CH1
+3,15,NC,Strapping (JTAG source). Floating by default. Test pad only
+4,4,VBUS_SENSE,ADC1_CH3. Divider from VBUS
+5,5,DET_EXPR,Expression jack switch contact
+6,6,DET_INR,Right input jack switch contact
+7,7,DET_OUTR,Right output jack switch contact
+8,12,I2S_MCLK,To codec SCKI via 33R
+9,17,I2S_BCLK,To codec BCK
+10,18,I2S_WS,To codec LRCK
+11,19,I2S_DOUT,ESP32 to codec DIN
+12,20,I2S_DIN,Codec DOUT to ESP32
+13,21,I2C_SDA,Codec / ADS1115 / optional display
+14,22,I2C_SCL,2.2k pull-ups (tune)
+15,8,CODEC_RST,Codec RST (active low)
+16,9,RELAY_EN,Relay driver FET gate
+17,10,FSW1,Bypass footswitch. 10k pull-up + 100nF
+18,11,FSW2,Firmware footswitch
+19,13,USB_D-,Native USB
+20,14,USB_D+,Native USB
+21,23,LED_STATUS,PWM through resistor
+35,28,RESERVED,Octal PSRAM on N16R8 - not usable
+36,29,RESERVED,Octal PSRAM on N16R8 - not usable
+37,30,RESERVED,Octal PSRAM on N16R8 - not usable
+38,31,LED2,Second LED / addressable LED
+39,32,DISP_SCK,Optional display; JTAG MTCK fallback
+40,33,DISP_MOSI,Optional display
+41,34,DISP_DC,Optional display
+42,35,DISP_CS,Optional display
+43,37,UART0_TX,Console or MIDI out
+44,36,UART0_RX,MIDI in via opto (solder jumper)
+45,26,NC,Strapping (VDD_SPI). Leave alone
+46,16,NC,Strapping (ROM print / boot mode). Leave alone
+47,24,DISP_RST_BL,Optional
+48,25,ADS_RDY,ADS1115 ALERT/RDY

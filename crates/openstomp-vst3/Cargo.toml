@@ -1,0 +1,22 @@
+# VST3 export of the OpenStomp emulator. GPL-3.0-or-later because nih-plug's VST3 wrapper links
+# vst3-sys (GPL-3.0). This is deliberately its own Cargo workspace so that building the rest of
+# the repository can never switch the `vst3` feature on for the permissive CLAP build.
+[workspace]
+members = [".", "xtask"]
+resolver = "2"
+
+[package]
+name = "openstomp-vst3"
+description = "OpenStomp emulator as a VST3 plugin (GPL-3.0-or-later)."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.80"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+openstomp-plugin-core = { path = "../openstomp-plugin-core" }
+# default features include `vst3`
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }

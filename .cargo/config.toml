@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --package xtask --release --"
+
+# On Windows, deep checkout paths can exceed the linker's path limit (error LNK1104).
+# If you hit it, uncomment this and point it at a short path:
+# [build]
+# target-dir = "C:/ost-target"

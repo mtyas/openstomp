@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/openstomp-sdk",
+    "crates/openstomp-effects",
+    "crates/openstomp-host",
+    "crates/openstomp-sim",
+    "crates/openstomp-cli",
+    "firmware/template",
+    "crates/openstomp-plugin-core",
+    "crates/openstomp-clap",
+    "xtask",
+]
+# The VST3 export is GPL-3.0 and is its own workspace (crates/openstomp-vst3), so building this
+# workspace can never pull GPL code into the permissive crates.
+exclude = ["crates/openstomp-vst3"]
+# `cargo build` / `cargo test` at the root skip the plugin crates (they pull a large GUI stack).
+default-members = [
+    "crates/openstomp-sdk",
+    "crates/openstomp-effects",
+    "crates/openstomp-host",
+    "crates/openstomp-sim",
+    "crates/openstomp-cli",
+    "firmware/template",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+# Everything here is permissive so anyone can ship closed or open firmware, including the CLAP
+# plugin. Only the VST3 export (crates/openstomp-vst3, separate workspace) is GPL-3.0-or-later.
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+hound = "3.5"
+libloading = "0.8"
+libm = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = 1

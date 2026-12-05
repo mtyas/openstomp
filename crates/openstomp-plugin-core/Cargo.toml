@@ -1,0 +1,18 @@
+[package]
+name = "openstomp-plugin-core"
+description = "OpenStomp emulator plugin: pedal GUI, firmware hot reload and audio glue, independent of the plugin format."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Abort in debug builds if the audio thread allocates (nih-plug's own checker).
+rt-assert = ["nih_plug/assert_process_allocs"]
+
+[dependencies]
+openstomp-host = { path = "../openstomp-host" }
+openstomp-sim = { path = "../openstomp-sim" }
+# default-features = false keeps nih-plug's GPL-only `vst3` feature (vst3-sys) out of this crate.
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
