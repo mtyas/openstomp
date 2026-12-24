@@ -46,8 +46,8 @@ Windows note: if the linker fails with LNK1104 on a long path, set `target-dir` 
 
 ## Status
 Working and tested: SDK, reference firmwares, host (built-in and DLL firmware), virtual pedal,
-`check`, `run`, `new`, 8 integration tests. Plugin: builds, bundles and starts; not yet tried in a
-DAW. No hardware exists yet, so latency, CPU and memory figures are labelled estimates.
+`check`, `run`, `new`, with integration tests. Plugin: has its own audio tests, and CI runs the built
+CLAP in clap-validator and the VST3 in pluginval on Windows, macOS and Linux; not yet tried in a DAW. No hardware exists yet, so latency, CPU and memory figures are labelled estimates.
 
 ## Licence
 * SDK, effects, host, simulator, CLI, firmware template, the plugin core, the **CLAP plugin** and the

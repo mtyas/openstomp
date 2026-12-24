@@ -1,7 +1,7 @@
 //! Small allocation-free DSP building blocks. All of them are plain structs with fixed storage,
 //! safe to use inside `Effect::process`.
 
-use libm::{cosf, expf, floorf, log10f, powf, sinf, tanhf};
+use libm::{cosf, expf, floorf, log10f, log1pf, powf, sinf, tanhf};
 
 pub const PI: f32 = core::f32::consts::PI;
 pub const TWO_PI: f32 = 2.0 * PI;
@@ -242,20 +242,32 @@ pub fn sine(phase: f32) -> f32 {
     sinf(TWO_PI * phase)
 }
 
-/// DC blocker (about 5 Hz at 48 kHz).
-#[derive(Clone, Copy, Debug, Default)]
+/// DC blocker: a gentle high-pass.
+#[derive(Clone, Copy, Debug)]
 pub struct DcBlocker {
+    r: f32,
     x1: f32,
     y1: f32,
 }
 
+impl Default for DcBlocker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DcBlocker {
+    /// About 38 Hz at 48 kHz, and in proportion at other rates.
     pub fn new() -> Self {
-        DcBlocker { x1: 0.0, y1: 0.0 }
+        DcBlocker { r: 0.995, x1: 0.0, y1: 0.0 }
+    }
+    /// The same corner frequency at any sample rate.
+    pub fn with_cutoff(sample_rate: f32, cutoff_hz: f32) -> Self {
+        DcBlocker { r: expf(-TWO_PI * cutoff_hz / sample_rate), x1: 0.0, y1: 0.0 }
     }
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        let y = x - self.x1 + 0.995 * self.y1;
+        let y = x - self.x1 + self.r * self.y1;
         self.x1 = x;
         self.y1 = flush_denormal(y);
         self.y1
@@ -285,5 +297,127 @@ impl EnvelopeFollower {
         self.env += (a - self.env) * c;
         self.env = flush_denormal(self.env);
         self.env
+    }
+}
+
+/// Allpass coefficients of the half-band filter, alternating between its two paths.
+/// At 48 -> 96 kHz: flat to 20 kHz, 85 dB down from 28 kHz.
+const HALF_BAND: [f32; 6] = [0.054217526, 0.19679797, 0.383087327, 0.573136411, 0.748720944, 0.91429371];
+
+/// Half-band low-pass made of two allpass paths: 6 multiplies per sample at the lower rate.
+#[derive(Clone, Copy, Debug, Default)]
+struct HalfBand {
+    x: [f32; 6],
+    y: [f32; 6],
+}
+
+impl HalfBand {
+    #[inline]
+    fn paths(&mut self, a: f32, b: f32) -> (f32, f32) {
+        let mut v = [a, b];
+        for (i, c) in HALF_BAND.iter().enumerate() {
+            let path = i % 2;
+            let input = v[path];
+            let out = c * (input - self.y[i]) + self.x[i];
+            self.x[i] = input;
+            self.y[i] = flush_denormal(out);
+            v[path] = out;
+        }
+        (v[0], v[1])
+    }
+    /// One sample in, two samples out.
+    #[inline]
+    fn up(&mut self, x: f32) -> [f32; 2] {
+        let (a, b) = self.paths(x, x);
+        [a, b]
+    }
+    /// Two samples in, one sample out.
+    #[inline]
+    fn down(&mut self, x: [f32; 2]) -> f32 {
+        let (a, b) = self.paths(x[1], x[0]);
+        0.5 * (a + b)
+    }
+}
+
+/// Runs a distortion at twice the sample rate, so the overtones it adds don't fold back down as
+/// harsh, out-of-tune noise.
+///
+/// ```ignore
+/// let y = self.os.process(x, |v| dsp::soft_clip(v * drive)); // the closure runs twice
+/// ```
+///
+/// Do the dry/wet mix inside the closure too: both then have the same (tiny) delay.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Oversampler2x {
+    up: HalfBand,
+    down: HalfBand,
+}
+
+impl Oversampler2x {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    #[inline]
+    pub fn process(&mut self, x: f32, mut f: impl FnMut(f32) -> f32) -> f32 {
+        let [a, b] = self.up.up(x);
+        let a = f(a);
+        let b = f(b);
+        self.down.down([a, b])
+    }
+}
+
+/// Runs a part of an effect at half the sample rate. A delay line inside it holds twice the time in
+/// the same memory; frequencies above a quarter of the sample rate are filtered out.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HalfRate {
+    down: HalfBand,
+    up: HalfBand,
+    first: f32,
+    pending: f32,
+    second: bool,
+}
+
+impl HalfRate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Call once per sample. `f` runs on every second call, with one sample at the lower rate.
+    #[inline]
+    pub fn process(&mut self, x: f32, f: impl FnOnce(f32) -> f32) -> f32 {
+        if !self.second {
+            self.second = true;
+            self.first = x;
+            return self.pending;
+        }
+        self.second = false;
+        let y = f(self.down.down([self.first, x]));
+        let [a, b] = self.up.up(y);
+        self.pending = b;
+        a
+    }
+}
+
+/// [`soft_clip`] with much less aliasing: the average of the curve between two samples, instead of
+/// its value at one ("antiderivative antialiasing"). Costs about as much as two `soft_clip` calls.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SmoothClip {
+    x1: f32,
+    f1: f32,
+}
+
+impl SmoothClip {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        // ln(cosh(x)), written so that it never overflows
+        let a = if x < 0.0 { -x } else { x };
+        let f = a + log1pf(expf(-2.0 * a)) - core::f32::consts::LN_2;
+        let d = x - self.x1;
+        let y = if d > -0.01 && d < 0.01 { tanhf(0.5 * (x + self.x1)) } else { (f - self.f1) / d };
+        self.x1 = x;
+        self.f1 = f;
+        y
     }
 }

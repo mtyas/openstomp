@@ -50,13 +50,19 @@ leave the player without a bypass.
 `Smoother`, `OnePole`, `Biquad` (low/high/band-pass, peaking), `DelayLine<N>`, `Lfo`, `DcBlocker`,
 `EnvelopeFollower`, `map_lin`, `map_exp`, `db_to_lin`, `lin_to_db`, `soft_clip`, `flush_denormal`.
 
+* `Oversampler2x` runs a distortion at twice the sample rate, and `SmoothClip` is `soft_clip` with
+  less aliasing. Use both for high drive (see `overdrive`).
+* `HalfRate` runs a part of an effect at half the sample rate, so a delay line holds twice the time
+  in the same memory (see `echo` at 88.2 kHz and above).
+* `DcBlocker::with_cutoff` keeps its corner frequency at any sample rate; `new()` is about 38 Hz at 48 kHz.
+
 ### Reference firmwares (`crates/openstomp-effects`)
 | id | shows |
 |---|---|
 | `passthrough` | the minimum |
-| `overdrive` | mapping, smoothing, per-channel filters, expression as a boost |
+| `overdrive` | mapping, smoothing, per-channel filters, expression as a boost, 2x oversampling |
 | `tremolo` | LFO, stereo spread, expression on rate |
-| `echo` | big fixed delay buffers, feedback, footswitch 2 as tap tempo |
+| `echo` | big fixed delay buffers, feedback, footswitch 2 as tap tempo, delay at a lower rate |
 | `wah` | expression pedal with a knob fallback, filter updates every 16 samples |
 
 ## Rules for `process()`
