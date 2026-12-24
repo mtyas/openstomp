@@ -1,5 +1,11 @@
 name: CI
-on: [push, pull_request]
+on:
+  push: { branches: [main] }
+  pull_request:
+# A newer push replaces the checks of the one before: GitHub has few Mac machines
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   permissive:
     runs-on: ${{ matrix.os }}
@@ -37,8 +43,12 @@ jobs:
       - run: cargo xtask bundle openstomp-clap --release
       - name: clap-validator
         shell: bash
-        # state-invalid-random: nih-plug reserves as much memory as damaged saved data asks for, and aborts
-        env: { CLAP_STRICT: 1, CLAP_KNOWN_FAILURES: state-invalid-random }
+        # Known failures, both in nih-plug (the plugin framework):
+        # state-invalid-random: it reserves as much memory as damaged saved data asks for, and aborts
+        # state-reproducibility-*: it doesn't ask the host to read the parameters again after loading a state
+        env:
+          CLAP_STRICT: 1
+          CLAP_KNOWN_FAILURES: state-invalid-random state-reproducibility-basic state-reproducibility-binary state-reproducibility-buffered
         run: .github/scripts/validate-plugins.sh target/bundled
 
   vst3-gpl:

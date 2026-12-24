@@ -70,10 +70,12 @@ while IFS= read -r plugin; do
   sed $'s/\x1b\\[[0-9;]*m//g' "$log" > "$log.plain"
   why="$(grep -av 'clap_validator::' "$log.plain" | grep -aE -B1 'FAIL|ERROR|WARN|CRASH|!!!|panicked|rror:' | awk '!seen[$0]++' | head -n 40 | cut -c 1-400 || true)"
   [ -n "$why" ] || why="$(grep -aE 'FAIL|ERROR|WARN' "$log.plain" | awk '!seen[$0]++' | head -n 25 | cut -c 1-400 || true)"
+  new=
   if [ $ok = 0 ] && [[ "$plugin" == *.clap ]]; then
     failures="$(grep -aoE 'Test [a-z0-9-]+ (failed|crashed)' "$log.plain" | awk '{ print $2 }' | sort -u || true)"
     new="$(for t in $failures; do [[ " ${CLAP_KNOWN_FAILURES:-} " == *" $t "* ]] || echo "$t"; done)"
     [ -n "$failures" ] && [ -z "$new" ] && ok=known
+    [ -z "$new" ] || why="failed: $(echo $new)"$'\n'"$(for t in $new; do grep -aF -A8 "$t" "$log.plain" | grep -av 'clap_validator::' | head -n 9; done | cut -c 1-300)"
   fi
   why="${why//'%'/%25}"
   why="${why//$'\r'/}"
