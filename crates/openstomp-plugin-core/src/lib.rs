@@ -148,7 +148,6 @@ pub struct Core {
     in_r: Vec<f32>,
     prev_fsw2: bool,
     pending_old: Option<Box<dyn DynEffect>>,
-    reported_latency: u32,
 }
 
 impl Default for Core {
@@ -161,7 +160,6 @@ impl Default for Core {
             in_r: Vec::new(),
             prev_fsw2: false,
             pending_old: None,
-            reported_latency: u32::MAX,
         }
     }
 }
@@ -395,13 +393,17 @@ impl Core {
         )
     }
 
-    pub fn initialize(&mut self, config: &BufferConfig) -> bool {
-        self.start(config.sample_rate, config.max_buffer_size as usize);
+    pub fn initialize<P: Plugin>(&mut self, config: &BufferConfig, context: &mut impl InitContext<P>) -> bool {
+        // Hosts only accept a new latency while they activate the plugin, so not from process().
+        // Swapping the firmware doesn't change it.
+        let latency = self.start(config.sample_rate, config.max_buffer_size as usize);
+        context.set_latency_samples(latency);
         true
     }
 
     /// Get ready to play: load the chosen firmware (or the default, if its file is gone).
-    fn start(&mut self, sr: f32, max_block: usize) {
+    /// Returns the latency in samples.
+    fn start(&mut self, sr: f32, max_block: usize) -> u32 {
         self.shared.sample_rate.store(sr.to_bits(), Ordering::Relaxed);
         let cap = max_block.max(1);
         self.in_l = vec![0.0; cap];
@@ -422,29 +424,30 @@ impl Core {
             *m = Some(fx.meta().clone());
         }
         let cfg = PedalConfig { sample_rate: sr, align_bypass: true, ..PedalConfig::default() };
-        self.pedal = Some(Pedal::new(fx, cfg));
-        self.reported_latency = u32::MAX;
+        let pedal = Pedal::new(fx, cfg);
+        let latency = pedal.latency_samples() as u32;
+        self.shared.latency_samples.store(latency, Ordering::Relaxed);
+        self.pedal = Some(pedal);
+        latency
     }
 
     pub fn reset(&mut self) {
         self.prev_fsw2 = false;
     }
 
-    pub fn process<P: Plugin>(&mut self, buffer: &mut Buffer, context: &mut impl ProcessContext<P>) -> ProcessStatus {
+    pub fn process(&mut self, buffer: &mut Buffer) -> ProcessStatus {
         let channels = buffer.as_slice();
         if channels.len() < 2 {
             return ProcessStatus::Normal;
         }
         let (a, b) = channels.split_at_mut(1);
-        if let Some(latency) = self.render(&mut *a[0], &mut *b[0]) {
-            context.set_latency_samples(latency);
-        }
+        self.render(&mut *a[0], &mut *b[0]);
         ProcessStatus::Normal
     }
 
-    /// One block, in place. Returns the latency when the host has to hear of a new one.
-    fn render(&mut self, left: &mut [f32], right: &mut [f32]) -> Option<u32> {
-        let pedal = self.pedal.as_mut()?;
+    /// One block, in place.
+    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let Some(pedal) = self.pedal.as_mut() else { return };
 
         // Hand the previous firmware back to the GUI thread to free it.
         if let Some(old) = self.pending_old.take() {
@@ -488,14 +491,6 @@ impl Core {
         let cpu = pedal.cpu();
         self.shared.cpu_bits.store(cpu.device_estimate.to_bits(), Ordering::Relaxed);
         self.shared.allocs.store(pedal.effect().rt_allocs() as u32, Ordering::Relaxed);
-
-        let lat = pedal.latency_samples() as u32;
-        if lat == self.reported_latency {
-            return None;
-        }
-        self.reported_latency = lat;
-        self.shared.latency_samples.store(lat, Ordering::Relaxed);
-        Some(lat)
     }
 }
 
@@ -551,9 +546,9 @@ macro_rules! impl_plugin {
                 &mut self,
                 _layout: &$crate::nih::prelude::AudioIOLayout,
                 config: &$crate::nih::prelude::BufferConfig,
-                _ctx: &mut impl $crate::nih::prelude::InitContext<Self>,
+                context: &mut impl $crate::nih::prelude::InitContext<Self>,
             ) -> bool {
-                self.core.initialize(config)
+                self.core.initialize::<Self>(config, context)
             }
 
             fn reset(&mut self) {
@@ -564,9 +559,9 @@ macro_rules! impl_plugin {
                 &mut self,
                 buffer: &mut $crate::nih::prelude::Buffer,
                 _aux: &mut $crate::nih::prelude::AuxiliaryBuffers,
-                context: &mut impl $crate::nih::prelude::ProcessContext<Self>,
+                _context: &mut impl $crate::nih::prelude::ProcessContext<Self>,
             ) -> $crate::nih::prelude::ProcessStatus {
-                self.core.process::<Self>(buffer, context)
+                self.core.process(buffer)
             }
         }
     };
@@ -621,16 +616,21 @@ mod tests {
     }
 
     #[test]
-    fn latency_is_reported_once_and_is_true() {
+    fn latency_is_true_and_survives_a_firmware_swap() {
         let mut core = core_with(PedalParams::default(), "passthrough");
+        let latency = core.start(RATE, 512) as usize;
         let input = sine(0, 512);
         let (mut l, mut r) = (input.clone(), input.clone());
-        let latency = core.render(&mut l, &mut r).expect("the first block reports it") as usize;
+        core.render(&mut l, &mut r);
         for i in latency..512 {
             assert!((l[i] - input[i - latency]).abs() < 1e-5, "sample {i}");
         }
-        let (mut l, mut r) = (input.clone(), input);
-        assert!(core.render(&mut l, &mut r).is_none());
+        for id in openstomp_host::builtin_ids() {
+            assert!(core.shared.load(id));
+            play(&mut core, 2, 512);
+            core.shared.drain_outgoing();
+            assert_eq!(core.pedal.as_ref().unwrap().latency_samples(), latency, "{id}");
+        }
     }
 
     #[test]
@@ -638,7 +638,7 @@ mod tests {
         let params = PedalParams { engaged: BoolParam::new("Footswitch 1 (effect on)", false), ..PedalParams::default() };
         let mut core = core_with(params, "overdrive");
         let out = play(&mut core, 8, 512);
-        let latency = core.reported_latency as usize;
+        let latency = core.pedal.as_ref().unwrap().latency_samples();
         let input = sine(0, out.len());
         for i in 1000..out.len() {
             assert!((out[i] - input[i - latency]).abs() < 1e-6, "sample {i}");

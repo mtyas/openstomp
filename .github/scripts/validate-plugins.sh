@@ -4,7 +4,8 @@
 #
 # A VST3 that fails stops the build. A CLAP that fails is only a warning, unless CLAP_STRICT=1:
 # this clap-validator reports state-reproducibility failures for JUCE plugins that don't happen in a
-# host that follows the same steps.
+# host that follows the same steps. CLAP_KNOWN_FAILURES="test-name ..." lists tests that may fail even
+# then, for bugs in the framework that can't be fixed in this repository; they still give a warning.
 set -euo pipefail
 
 PLUGINVAL=v1.0.4
@@ -65,12 +66,20 @@ while IFS= read -r plugin; do
       ;;
   esac
   echo "::endgroup::"
-  # What was found, on the check's own page
-  why="$(grep -aE 'FAIL|ERROR|WARN|!!!|panicked|rror:' "$log" | awk '!seen[$0]++' | head -n 25 | cut -c 1-400 || true)"
+  # What was found, on the check's own page: the validator's summary rather than its running log
+  sed $'s/\x1b\\[[0-9;]*m//g' "$log" > "$log.plain"
+  why="$(grep -av 'clap_validator::' "$log.plain" | grep -aE -B1 'FAIL|ERROR|WARN|CRASH|!!!|panicked|rror:' | awk '!seen[$0]++' | head -n 40 | cut -c 1-400 || true)"
+  [ -n "$why" ] || why="$(grep -aE 'FAIL|ERROR|WARN' "$log.plain" | awk '!seen[$0]++' | head -n 25 | cut -c 1-400 || true)"
+  if [ $ok = 0 ] && [[ "$plugin" == *.clap ]]; then
+    failures="$(grep -aoE 'Test [a-z0-9-]+ (failed|crashed)' "$log.plain" | awk '{ print $2 }' | sort -u || true)"
+    new="$(for t in $failures; do [[ " ${CLAP_KNOWN_FAILURES:-} " == *" $t "* ]] || echo "$t"; done)"
+    [ -n "$failures" ] && [ -z "$new" ] && ok=known
+  fi
   why="${why//'%'/%25}"
   why="${why//$'\r'/}"
   why="${why//$'\n'/%0A}"
   if [ $ok = 1 ]; then echo "passed: $plugin"
+  elif [ $ok = known ]; then echo "::warning::only known failures ($CLAP_KNOWN_FAILURES) in $plugin%0A$why"
   elif [[ "$plugin" == *.clap && "${CLAP_STRICT:-0}" != 1 ]]; then echo "::warning::clap-validator has findings for $plugin%0A$why"
   else echo "::error::failed: $plugin%0A$why"; failed+=("$plugin"); fi
 done < <(find "$@" \( -name '*.vst3' -o -name '*.clap' \) -prune -print)
