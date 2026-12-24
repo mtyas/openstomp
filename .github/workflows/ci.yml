@@ -37,6 +37,7 @@ jobs:
       - run: cargo xtask bundle openstomp-clap --release
       - name: clap-validator
         shell: bash
+        env: { CLAP_STRICT: 1 }
         run: .github/scripts/validate-plugins.sh target/bundled
 
   vst3-gpl:
