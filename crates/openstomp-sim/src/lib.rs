@@ -37,6 +37,9 @@ pub struct PedalConfig {
     pub device_slowdown: f32,
     /// Crossfade time of the bypass relay, in milliseconds.
     pub bypass_fade_ms: f32,
+    /// Delay the bypassed signal like the effect. The real pedal doesn't: its bypass is an analog wire.
+    /// The plugin does, because it reports its latency and the host moves the track to match.
+    pub align_bypass: bool,
 }
 
 impl Default for PedalConfig {
@@ -50,6 +53,7 @@ impl Default for PedalConfig {
             input_gain_db: 0.0,
             device_slowdown: 15.0,
             bypass_fade_ms: 5.0,
+            align_bypass: false,
         }
     }
 }
@@ -82,6 +86,9 @@ pub struct Pedal {
     lat_l: Vec<f32>,
     lat_r: Vec<f32>,
     lat_pos: usize,
+    // the same for the dry path, only used with `align_bypass`
+    dry_l: Vec<f32>,
+    dry_r: Vec<f32>,
     // scratch
     buf_l: Vec<f32>,
     buf_r: Vec<f32>,
@@ -104,6 +111,8 @@ impl Pedal {
             lat_l: vec![0.0; lat],
             lat_r: vec![0.0; lat],
             lat_pos: 0,
+            dry_l: vec![0.0; lat],
+            dry_r: vec![0.0; lat],
             buf_l: vec![0.0; cap],
             buf_r: vec![0.0; cap],
             cpu: CpuStats::default(),
@@ -157,6 +166,10 @@ impl Pedal {
             }
             None => self.controls.expression_connected = false,
         }
+    }
+    /// The input pad, in dB. Real-time safe.
+    pub fn set_input_gain_db(&mut self, db: f32) {
+        self.cfg.input_gain_db = db;
     }
     pub fn set_right_input_connected(&mut self, connected: bool) {
         self.controls.in_r_connected = connected;
@@ -261,6 +274,8 @@ impl Pedal {
         for i in 0..len {
             let wl = Self::quantize(self.buf_l[i], self.cfg.dac_bits);
             let wr = Self::quantize(self.buf_r[i], self.cfg.dac_bits);
+            let mut dry_l = in_l[i];
+            let mut dry_r = if c.in_r_connected { in_r[i] } else { in_l[i] };
             let (dl, dr) = if lat == 0 {
                 (wl, wr)
             } else {
@@ -268,6 +283,10 @@ impl Pedal {
                 let o = (self.lat_l[p], self.lat_r[p]);
                 self.lat_l[p] = wl;
                 self.lat_r[p] = wr;
+                if self.cfg.align_bypass {
+                    std::mem::swap(&mut self.dry_l[p], &mut dry_l);
+                    std::mem::swap(&mut self.dry_r[p], &mut dry_r);
+                }
                 self.lat_pos = if p + 1 >= lat { 0 } else { p + 1 };
                 o
             };
@@ -277,8 +296,6 @@ impl Pedal {
                 self.bypass_mix = (self.bypass_mix - step).max(target);
             }
             let m = self.bypass_mix;
-            let dry_l = in_l[i];
-            let dry_r = if c.in_r_connected { in_r[i] } else { in_l[i] };
             out_l[i] = dl * (1.0 - m) + dry_l * m;
             out_r[i] = dr * (1.0 - m) + dry_r * m;
         }

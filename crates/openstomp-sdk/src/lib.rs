@@ -153,6 +153,8 @@ pub trait Effect: Sized + 'static {
 
 /// Convenient imports for firmware authors.
 pub mod prelude {
-    pub use crate::dsp::{self, Biquad, DcBlocker, DelayLine, EnvelopeFollower, Lfo, OnePole, Smoother};
+    pub use crate::dsp::{
+        self, Biquad, DcBlocker, DelayLine, EnvelopeFollower, HalfRate, Lfo, OnePole, Oversampler2x, SmoothClip, Smoother,
+    };
     pub use crate::{Context, Controls, Effect, EffectInfo, Switch, MAX_BLOCK, NUM_KNOBS};
 }

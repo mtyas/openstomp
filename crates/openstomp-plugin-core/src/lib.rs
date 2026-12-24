@@ -266,7 +266,9 @@ impl Core {
                         gui.watched = Some(PathBuf::from(&spec));
                         gui.last_mtime = mtime(gui.watched.as_ref().unwrap());
                     }
-                    if !shared.load(&spec) {
+                    // The audio side normally has it already; loading it again would cut off an echo's tail.
+                    let loaded = shared.meta.lock().map(|m| m.is_some()).unwrap_or(false);
+                    if !loaded && !shared.load(&spec) {
                         shared.load(DEFAULT_FIRMWARE);
                     }
                 }
@@ -394,23 +396,34 @@ impl Core {
     }
 
     pub fn initialize(&mut self, config: &BufferConfig) -> bool {
-        let sr = config.sample_rate;
+        self.start(config.sample_rate, config.max_buffer_size as usize);
+        true
+    }
+
+    /// Get ready to play: load the chosen firmware (or the default, if its file is gone).
+    fn start(&mut self, sr: f32, max_block: usize) {
         self.shared.sample_rate.store(sr.to_bits(), Ordering::Relaxed);
-        let cap = (config.max_buffer_size as usize).max(1);
+        let cap = max_block.max(1);
         self.in_l = vec![0.0; cap];
         self.in_r = vec![0.0; cap];
 
         let spec = self.params.firmware.lock().map(|g| g.clone()).unwrap_or_else(|_| DEFAULT_FIRMWARE.into());
+        // A firmware still waiting was made for the old sample rate.
+        if let Ok(mut inc) = self.shared.incoming.lock() {
+            *inc = None;
+        }
         let fx = openstomp_host::load(&spec, sr)
-            .or_else(|_| openstomp_host::load(DEFAULT_FIRMWARE, sr))
+            .or_else(|e| {
+                self.shared.set_status(format!("load failed, playing {DEFAULT_FIRMWARE} instead: {e}"));
+                openstomp_host::load(DEFAULT_FIRMWARE, sr)
+            })
             .expect("built-in firmware always loads");
         if let Ok(mut m) = self.shared.meta.lock() {
             *m = Some(fx.meta().clone());
         }
-        let cfg = PedalConfig { sample_rate: sr, ..PedalConfig::default() };
+        let cfg = PedalConfig { sample_rate: sr, align_bypass: true, ..PedalConfig::default() };
         self.pedal = Some(Pedal::new(fx, cfg));
         self.reported_latency = u32::MAX;
-        true
     }
 
     pub fn reset(&mut self) {
@@ -418,9 +431,20 @@ impl Core {
     }
 
     pub fn process<P: Plugin>(&mut self, buffer: &mut Buffer, context: &mut impl ProcessContext<P>) -> ProcessStatus {
-        let Some(pedal) = self.pedal.as_mut() else {
+        let channels = buffer.as_slice();
+        if channels.len() < 2 {
             return ProcessStatus::Normal;
-        };
+        }
+        let (a, b) = channels.split_at_mut(1);
+        if let Some(latency) = self.render(&mut *a[0], &mut *b[0]) {
+            context.set_latency_samples(latency);
+        }
+        ProcessStatus::Normal
+    }
+
+    /// One block, in place. Returns the latency when the host has to hear of a new one.
+    fn render(&mut self, left: &mut [f32], right: &mut [f32]) -> Option<u32> {
+        let pedal = self.pedal.as_mut()?;
 
         // Hand the previous firmware back to the GUI thread to free it.
         if let Some(old) = self.pending_old.take() {
@@ -446,6 +470,7 @@ impl Core {
         pedal.set_expression(if p.expression_connected.value() { Some(p.expression.value()) } else { None });
         pedal.set_right_input_connected(p.right_input.value());
         pedal.set_engaged(p.engaged.value());
+        pedal.set_input_gain_db(p.input_pad_db.value());
         let fsw2 = p.fsw2.value();
         if fsw2 && !self.prev_fsw2 {
             pedal.press(1);
@@ -455,28 +480,22 @@ impl Core {
         }
         self.prev_fsw2 = fsw2;
 
-        let channels = buffer.as_slice();
-        if channels.len() < 2 {
-            return ProcessStatus::Normal;
-        }
-        let (a, b) = channels.split_at_mut(1);
-        let left = &mut *a[0];
-        let right = &mut *b[0];
         let n = left.len().min(right.len()).min(self.in_l.len());
         self.in_l[..n].copy_from_slice(&left[..n]);
         self.in_r[..n].copy_from_slice(&right[..n]);
         pedal.process(&self.in_l[..n], &self.in_r[..n], &mut left[..n], &mut right[..n]);
 
-        let lat = pedal.latency_samples() as u32;
-        if lat != self.reported_latency {
-            self.reported_latency = lat;
-            context.set_latency_samples(lat);
-            self.shared.latency_samples.store(lat, Ordering::Relaxed);
-        }
         let cpu = pedal.cpu();
         self.shared.cpu_bits.store(cpu.device_estimate.to_bits(), Ordering::Relaxed);
         self.shared.allocs.store(pedal.effect().rt_allocs() as u32, Ordering::Relaxed);
-        ProcessStatus::Normal
+
+        let lat = pedal.latency_samples() as u32;
+        if lat == self.reported_latency {
+            return None;
+        }
+        self.reported_latency = lat;
+        self.shared.latency_samples.store(lat, Ordering::Relaxed);
+        Some(lat)
     }
 }
 
@@ -551,4 +570,108 @@ macro_rules! impl_plugin {
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+
+    fn core_with(params: PedalParams, firmware: &str) -> Core {
+        *params.firmware.lock().unwrap() = firmware.to_string();
+        let mut core = Core { params: Arc::new(params), ..Core::default() };
+        core.start(RATE, 512);
+        core
+    }
+
+    fn sine(from: usize, n: usize) -> Vec<f32> {
+        (from..from + n).map(|i| 0.4 * (i as f32 * 0.05).sin()).collect()
+    }
+
+    /// Plays `blocks` of `size` samples of a sine and returns the left output.
+    fn play(core: &mut Core, blocks: usize, size: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        for b in 0..blocks {
+            let mut l = sine(b * size, size);
+            let mut r = l.clone();
+            core.render(&mut l, &mut r);
+            out.extend(l);
+        }
+        out
+    }
+
+    fn peak(x: &[f32]) -> f32 {
+        x.iter().fold(0.0, |a, v| a.max(v.abs()))
+    }
+
+    #[test]
+    fn every_builtin_makes_sound_at_every_rate_and_block_size() {
+        for id in openstomp_host::builtin_ids() {
+            for rate in [44_100.0, 96_000.0, 192_000.0] {
+                let mut core = core_with(PedalParams::default(), id);
+                core.start(rate, 512);
+                for size in [1, 31, 512] {
+                    let out = play(&mut core, 8192 / size, size);
+                    assert!(out.iter().all(|v| v.is_finite()), "{id} at {rate}");
+                    assert!(peak(&out[4096..]) > 0.01, "{id} at {rate} is silent");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latency_is_reported_once_and_is_true() {
+        let mut core = core_with(PedalParams::default(), "passthrough");
+        let input = sine(0, 512);
+        let (mut l, mut r) = (input.clone(), input.clone());
+        let latency = core.render(&mut l, &mut r).expect("the first block reports it") as usize;
+        for i in latency..512 {
+            assert!((l[i] - input[i - latency]).abs() < 1e-5, "sample {i}");
+        }
+        let (mut l, mut r) = (input.clone(), input);
+        assert!(core.render(&mut l, &mut r).is_none());
+    }
+
+    #[test]
+    fn bypass_keeps_the_same_latency() {
+        let params = PedalParams { engaged: BoolParam::new("Footswitch 1 (effect on)", false), ..PedalParams::default() };
+        let mut core = core_with(params, "overdrive");
+        let out = play(&mut core, 8, 512);
+        let latency = core.reported_latency as usize;
+        let input = sine(0, out.len());
+        for i in 1000..out.len() {
+            assert!((out[i] - input[i - latency]).abs() < 1e-6, "sample {i}");
+        }
+    }
+
+    #[test]
+    fn input_pad_lowers_the_level() {
+        let pad = FloatParam::new("Input pad", -20.0, FloatRange::Linear { min: -20.0, max: 0.0 });
+        let mut plain = core_with(PedalParams::default(), "passthrough");
+        let mut padded = core_with(PedalParams { input_pad_db: pad, ..PedalParams::default() }, "passthrough");
+        let ratio = peak(&play(&mut padded, 8, 512)) / peak(&play(&mut plain, 8, 512));
+        assert!((ratio - 0.1).abs() < 0.001, "{ratio}");
+    }
+
+    #[test]
+    fn missing_firmware_falls_back_to_the_default() {
+        let mut core = core_with(PedalParams::default(), "/no/such/firmware.so");
+        assert!(peak(&play(&mut core, 8, 512)) > 0.01);
+        assert_eq!(core.shared.meta.lock().unwrap().as_ref().unwrap().id, DEFAULT_FIRMWARE);
+        assert!(core.shared.status.lock().unwrap().contains("load failed"));
+    }
+
+    #[test]
+    fn firmware_can_be_swapped_while_playing() {
+        let mut core = core_with(PedalParams::default(), "passthrough");
+        play(&mut core, 4, 64);
+        assert!(core.shared.load("tremolo"));
+        assert!(!core.shared.load("nonsense"));
+        play(&mut core, 4, 64);
+        assert_eq!(core.pedal.as_ref().unwrap().effect().meta().id, "tremolo");
+        assert_eq!(core.shared.outgoing.lock().unwrap().len(), 1);
+        core.shared.drain_outgoing();
+        assert!(core.shared.outgoing.lock().unwrap().is_empty());
+    }
 }

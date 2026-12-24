@@ -110,3 +110,82 @@ fn tap_tempo_changes_echo_time() {
     let delay_s = (peak_i + 100) as f32 / sr;
     assert!((delay_s - 0.25).abs() < 0.02, "echo came after {delay_s}s");
 }
+
+/// Level of one frequency, with a Hann window.
+fn tone_level(x: &[f32], freq: f64, sr: f64) -> f64 {
+    let (mut s, mut c, mut w) = (0.0f64, 0.0f64, 0.0f64);
+    for (i, v) in x.iter().enumerate() {
+        let h = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / x.len() as f64).cos();
+        let phase = std::f64::consts::TAU * freq * i as f64 / sr;
+        s += h * *v as f64 * phase.sin();
+        c += h * *v as f64 * phase.cos();
+        w += h;
+    }
+    2.0 * (s * s + c * c).sqrt() / w
+}
+
+#[test]
+fn overdrive_does_not_alias_audibly_at_full_drive() {
+    let sr = 48_000.0;
+    let freq = 4321.0;
+    let mut p = pedal("overdrive");
+    let mut sc = Scenario::default();
+    sc.push(0.0, Action::Knob { index: 0, value: 1.0 });
+    sc.push(0.0, Action::Knob { index: 1, value: 1.0 });
+    sc.push(0.0, Action::Knob { index: 3, value: 1.0 });
+    sc.push(0.0, Action::Expression { value: Some(1.0) });
+    let x: Vec<f32> = (0..48_000).map(|i| 0.5 * (std::f64::consts::TAU * freq * i as f64 / sr).sin() as f32).collect();
+    let (l, _) = render(&mut p, &x, &x, &sc);
+    let tail = &l[24_000..];
+    let fundamental = tone_level(tail, freq, sr);
+    // Every overtone above 24 kHz, at the place it would fold back to.
+    let mut folded = 0.0;
+    for h in 6..200 {
+        let f = (h as f64 * freq) % sr;
+        let f = if f > sr / 2.0 { sr - f } else { f };
+        if f > 20.0 && f < 18_000.0 {
+            folded += tone_level(tail, f, sr).powi(2);
+        }
+    }
+    let db = 10.0 * (folded / (fundamental * fundamental)).log10();
+    assert!(db < -38.0, "folded overtones at {db:.1} dB");
+}
+
+#[test]
+fn echo_reaches_its_full_time_at_every_sample_rate() {
+    for sr in [44_100.0f32, 48_000.0, 88_200.0, 96_000.0, 192_000.0] {
+        let cfg = PedalConfig { sample_rate: sr, ..PedalConfig::default() };
+        let mut p = Pedal::new(openstomp_host::create_builtin("echo", sr).unwrap(), cfg);
+        let mut sc = Scenario::default();
+        sc.push(0.0, Action::Knob { index: 0, value: 1.0 }); // 0.65 s
+        sc.push(0.0, Action::Knob { index: 1, value: 0.0 });
+        sc.push(0.0, Action::Knob { index: 3, value: 1.0 });
+        let n = (3.0 * sr) as usize;
+        let click = (2.0 * sr) as usize; // after the time has settled
+        let mut x = vec![0.0f32; n];
+        for v in x[click..click + (0.002 * sr) as usize].iter_mut() {
+            *v = 0.5;
+        }
+        let (l, _) = render(&mut p, &x, &x, &sc);
+        let from = click + (0.1 * sr) as usize;
+        let (at, level) = l[from..].iter().enumerate().fold((0, 0.0f32), |a, (i, v)| if v.abs() > a.1 { (i, v.abs()) } else { a });
+        let secs = (from + at - click - p.latency_samples()) as f32 / sr;
+        assert!(level > 0.2, "{sr} Hz: echo level {level}");
+        assert!((secs - 0.65).abs() < 0.005, "{sr} Hz: echo after {secs} s");
+    }
+}
+
+#[test]
+fn bypass_can_be_lined_up_with_the_effect() {
+    let cfg = PedalConfig { align_bypass: true, ..PedalConfig::default() };
+    let mut p = Pedal::new(openstomp_host::create_builtin("passthrough", 48_000.0).unwrap(), cfg);
+    let lat = p.latency_samples();
+    let x = ramp(9600);
+    let mut sc = Scenario::default();
+    sc.push(0.05, Action::Press { fsw: 1 });
+    sc.push(0.12, Action::Press { fsw: 1 });
+    let (l, _) = render(&mut p, &x, &x, &sc);
+    for i in lat..x.len() {
+        assert!((l[i] - x[i - lat]).abs() < 1e-6, "sample {i}");
+    }
+}
