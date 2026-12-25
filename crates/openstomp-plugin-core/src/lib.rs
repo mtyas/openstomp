@@ -7,7 +7,7 @@
 //! for the format-specific trait, and the VST3 trait exists only in the GPL build).
 //!
 //! The plugin window is the pedal. Pick a built-in firmware or type the path of a firmware
-//! library (`.dll`/`.so`/`.dylib` built with `openstomp new`); with "watch file" on, the plugin
+//! library (`.dll`/`.so`/`.dylib` built with `openstomp new`); with "Reload on change" on, the plugin
 //! reloads it whenever `cargo build` rewrites it.
 //!
 //! Threading: the GUI thread loads firmware and hands it to the audio thread through a
