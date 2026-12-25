@@ -7,7 +7,7 @@
 //! for the format-specific trait, and the VST3 trait exists only in the GPL build).
 //!
 //! The plugin window is the pedal. Pick a built-in firmware or type the path of a firmware
-//! library (`.dll`/`.so`/`.dylib` built with `openstomp new`); with "watch file" on, the plugin
+//! library (`.dll`/`.so`/`.dylib` built with `openstomp new`); with "Reload on change" on, the plugin
 //! reloads it whenever `cargo build` rewrites it.
 //!
 //! Threading: the GUI thread loads firmware and hands it to the audio thread through a
@@ -15,18 +15,52 @@
 //! thread never waits for a lock, loads a library or frees a firmware.
 
 use nih_plug::prelude::*;
-use nih_plug_egui::{create_egui_editor, egui, EguiState};
+use nih_plug_egui::EguiState;
 use openstomp_host::{DynEffect, EffectMeta};
 use openstomp_sim::{Pedal, PedalConfig};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+
+mod window;
 
 const DEFAULT_FIRMWARE: &str = "overdrive";
 
+/// The window's picture of the sound: this many levels, 60 a second.
+const SCOPE_LEN: usize = 240;
+
+/// The latest input and output levels, written by the audio thread and read by the window.
+struct Scope {
+    input: [AtomicU32; SCOPE_LEN],
+    output: [AtomicU32; SCOPE_LEN],
+    next: AtomicU32,
+}
+
+impl Scope {
+    fn new() -> Self {
+        Scope {
+            input: std::array::from_fn(|_| AtomicU32::new(0)),
+            output: std::array::from_fn(|_| AtomicU32::new(0)),
+            next: AtomicU32::new(0),
+        }
+    }
+    fn push(&self, input: f32, output: f32) {
+        let i = self.next.load(Ordering::Relaxed) as usize % SCOPE_LEN;
+        self.input[i].store(input.to_bits(), Ordering::Relaxed);
+        self.output[i].store(output.to_bits(), Ordering::Relaxed);
+        self.next.store(((i + 1) % SCOPE_LEN) as u32, Ordering::Release);
+    }
+    /// Input and output level number `i`, oldest first.
+    fn get(&self, i: usize) -> (f32, f32) {
+        let at = (self.next.load(Ordering::Acquire) as usize + i) % SCOPE_LEN;
+        (f32::from_bits(self.input[at].load(Ordering::Relaxed)), f32::from_bits(self.output[at].load(Ordering::Relaxed)))
+    }
+}
+
 /// Shared between the GUI thread and the audio thread.
 struct Shared {
+    scope: Scope,
+    /// The firmware panicked and is now a passthrough.
+    poisoned: AtomicBool,
     incoming: Mutex<Option<Box<dyn DynEffect>>>,
     outgoing: Mutex<Vec<Box<dyn DynEffect>>>,
     meta: Mutex<Option<EffectMeta>>,
@@ -40,6 +74,8 @@ struct Shared {
 impl Shared {
     fn new() -> Self {
         Shared {
+            scope: Scope::new(),
+            poisoned: AtomicBool::new(false),
             incoming: Mutex::new(None),
             outgoing: Mutex::new(Vec::new()),
             meta: Mutex::new(None),
@@ -116,26 +152,33 @@ pub struct PedalParams {
     pub input_pad_db: FloatParam,
 }
 
+fn percent(p: FloatParam) -> FloatParam {
+    p.with_unit(" %")
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
 fn knob(name: &str) -> FloatParam {
-    FloatParam::new(name, 0.5, FloatRange::Linear { min: 0.0, max: 1.0 })
+    percent(FloatParam::new(name, 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }))
 }
 
 impl Default for PedalParams {
     fn default() -> Self {
         PedalParams {
-            editor_state: EguiState::from_size(620, 470),
+            editor_state: EguiState::from_size(640, 480),
             firmware: Arc::new(Mutex::new(DEFAULT_FIRMWARE.to_string())),
             knob1: knob("Knob 1"),
             knob2: knob("Knob 2"),
             knob3: knob("Knob 3"),
             knob4: knob("Knob 4"),
-            expression: FloatParam::new("Expression", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 }),
+            expression: percent(FloatParam::new("Expression", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })),
             expression_connected: BoolParam::new("Expression pedal plugged in", false),
             engaged: BoolParam::new("Footswitch 1 (effect on)", true),
             fsw2: BoolParam::new("Footswitch 2", false),
             right_input: BoolParam::new("Right input plugged in", true),
             input_pad_db: FloatParam::new("Input pad", 0.0, FloatRange::Linear { min: -20.0, max: 0.0 })
-                .with_unit(" dB"),
+                .with_unit(" dB")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
         }
     }
 }
@@ -148,6 +191,8 @@ pub struct Core {
     in_r: Vec<f32>,
     prev_fsw2: bool,
     pending_old: Option<Box<dyn DynEffect>>,
+    /// Levels since the last one given to the window: input, output, samples so far
+    levels: (f32, f32, u32),
 }
 
 impl Default for Core {
@@ -160,87 +205,9 @@ impl Default for Core {
             in_r: Vec::new(),
             prev_fsw2: false,
             pending_old: None,
+            levels: (0.0, 0.0, 0),
         }
     }
-}
-
-#[derive(Default)]
-struct Gui {
-    path_text: String,
-    initialised: bool,
-    watch: bool,
-    watched: Option<PathBuf>,
-    last_mtime: Option<SystemTime>,
-    last_poll: Option<Instant>,
-}
-
-fn mtime(p: &PathBuf) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
-
-fn draw_knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str) {
-    ui.vertical_centered(|ui| {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(70.0, 70.0), egui::Sense::click_and_drag());
-        if resp.drag_started() {
-            setter.begin_set_parameter(param);
-        }
-        if resp.dragged() {
-            let delta = -resp.drag_delta().y / 160.0;
-            let v = (param.unmodulated_normalized_value() + delta).clamp(0.0, 1.0);
-            setter.set_parameter_normalized(param, v);
-        }
-        if resp.drag_stopped() {
-            setter.end_set_parameter(param);
-        }
-        if resp.double_clicked() {
-            setter.begin_set_parameter(param);
-            setter.set_parameter_normalized(param, param.default_normalized_value());
-            setter.end_set_parameter(param);
-        }
-        let painter = ui.painter();
-        let c = rect.center();
-        let r = 30.0;
-        painter.circle_filled(c, r, egui::Color32::from_gray(38));
-        painter.circle_stroke(c, r, egui::Stroke::new(2.0_f32, egui::Color32::from_gray(110)));
-        // 7 o'clock to 5 o'clock sweep
-        let v = param.unmodulated_normalized_value();
-        let ang = (-225.0f32 + 270.0 * v).to_radians();
-        let tip = c + egui::vec2(ang.cos(), ang.sin()) * (r - 4.0);
-        painter.line_segment([c, tip], egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(255, 200, 70)));
-        ui.label(egui::RichText::new(if label.is_empty() { "-" } else { label }).size(13.0));
-        ui.label(egui::RichText::new(format!("{:.2}", param.unmodulated_plain_value())).size(11.0).weak());
-    });
-}
-
-fn param_checkbox(ui: &mut egui::Ui, setter: &ParamSetter, param: &BoolParam) {
-    let mut v = param.value();
-    if ui.checkbox(&mut v, param.name()).changed() {
-        setter.begin_set_parameter(param);
-        setter.set_parameter(param, v);
-        setter.end_set_parameter(param);
-    }
-}
-
-fn footswitch(ui: &mut egui::Ui, setter: &ParamSetter, param: &BoolParam, caption: &str, momentary: bool) {
-    ui.vertical_centered(|ui| {
-        let on = param.value();
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(70.0, 70.0), egui::Sense::click_and_drag());
-        if momentary {
-            if resp.is_pointer_button_down_on() != on {
-                setter.begin_set_parameter(param);
-                setter.set_parameter(param, resp.is_pointer_button_down_on());
-                setter.end_set_parameter(param);
-            }
-        } else if resp.clicked() {
-            setter.begin_set_parameter(param);
-            setter.set_parameter(param, !on);
-            setter.end_set_parameter(param);
-        }
-        let painter = ui.painter();
-        painter.circle_filled(rect.center(), 30.0, egui::Color32::from_gray(if on { 90 } else { 55 }));
-        painter.circle_stroke(rect.center(), 30.0, egui::Stroke::new(3.0_f32, egui::Color32::from_gray(150)));
-        ui.label(egui::RichText::new(caption).size(12.0));
-    });
 }
 
 impl Core {
@@ -249,148 +216,7 @@ impl Core {
     }
 
     pub fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        let params = self.params.clone();
-        let shared = self.shared.clone();
-        create_egui_editor(
-            self.params.editor_state.clone(),
-            Gui::default(),
-            |_, _| {},
-            move |ctx, setter, gui| {
-                if !gui.initialised {
-                    gui.initialised = true;
-                    let spec = params.firmware.lock().map(|g| g.clone()).unwrap_or_default();
-                    gui.path_text = spec.clone();
-                    if std::path::Path::new(&spec).is_file() {
-                        gui.watched = Some(PathBuf::from(&spec));
-                        gui.last_mtime = mtime(gui.watched.as_ref().unwrap());
-                    }
-                    // The audio side normally has it already; loading it again would cut off an echo's tail.
-                    let loaded = shared.meta.lock().map(|m| m.is_some()).unwrap_or(false);
-                    if !loaded && !shared.load(&spec) {
-                        shared.load(DEFAULT_FIRMWARE);
-                    }
-                }
-                shared.drain_outgoing();
-
-                // Hot reload: poll the file's modification time twice a second.
-                if gui.watch {
-                    let due = gui.last_poll.map(|t| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
-                    if due {
-                        gui.last_poll = Some(Instant::now());
-                        if let Some(p) = gui.watched.clone() {
-                            let m = mtime(&p);
-                            if m.is_some() && m != gui.last_mtime {
-                                // Give the compiler a moment to finish writing.
-                                std::thread::sleep(Duration::from_millis(150));
-                                gui.last_mtime = mtime(&p);
-                                shared.load(&p.to_string_lossy());
-                            }
-                        }
-                    }
-                }
-                ctx.request_repaint_after(Duration::from_millis(100));
-
-                let meta = shared.meta.lock().ok().and_then(|m| m.clone());
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.heading("OpenStomp");
-                    ui.horizontal(|ui| {
-                        ui.label("Firmware:");
-                        let name = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "?".into());
-                        egui::ComboBox::from_id_salt("builtin").selected_text(name).show_ui(ui, |ui| {
-                            for m in openstomp_host::builtin_metas() {
-                                if ui.selectable_label(false, &m.name).clicked() {
-                                    gui.path_text = m.id.clone();
-                                    gui.watched = None;
-                                    if shared.load(&m.id) {
-                                        if let Ok(mut g) = params.firmware.lock() {
-                                            *g = m.id.clone();
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Library:");
-                        ui.add(egui::TextEdit::singleline(&mut gui.path_text).desired_width(330.0).hint_text("path to .dll / .so / .dylib, or a built-in id"));
-                        if ui.button("Load").clicked() {
-                            let spec = gui.path_text.trim().trim_matches('"').to_string();
-                            if shared.load(&spec) {
-                                if let Ok(mut g) = params.firmware.lock() {
-                                    *g = spec.clone();
-                                }
-                                let p = PathBuf::from(&spec);
-                                if p.is_file() {
-                                    gui.last_mtime = mtime(&p);
-                                    gui.watched = Some(p);
-                                } else {
-                                    gui.watched = None;
-                                }
-                            }
-                        }
-                        ui.checkbox(&mut gui.watch, "watch file (hot reload)");
-                    });
-                    ui.separator();
-
-                    let label = |i: usize| meta.as_ref().map(|m| m.knob_label(i).to_string()).unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0);
-                        draw_knob(ui, setter, &params.knob1, &label(0));
-                        ui.add_space(14.0);
-                        draw_knob(ui, setter, &params.knob2, &label(1));
-                        ui.add_space(14.0);
-                        draw_knob(ui, setter, &params.knob3, &label(2));
-                        ui.add_space(14.0);
-                        draw_knob(ui, setter, &params.knob4, &label(3));
-                    });
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        param_checkbox(ui, setter, &params.expression_connected);
-                        ui.add(egui::Slider::from_get_set(0.0..=1.0, |v| {
-                            if let Some(v) = v {
-                                setter.begin_set_parameter(&params.expression);
-                                setter.set_parameter(&params.expression, v as f32);
-                                setter.end_set_parameter(&params.expression);
-                            }
-                            params.expression.value() as f64
-                        }));
-                        ui.label(format!("expression: {}", meta.as_ref().map(|m| if m.expression.is_empty() { "-" } else { m.expression.as_str() }).unwrap_or("-")));
-                    });
-                    ui.horizontal(|ui| {
-                        param_checkbox(ui, setter, &params.right_input);
-                        ui.label("Input pad (dB)");
-                        ui.add(egui::Slider::from_get_set(-20.0..=0.0, |v| {
-                            if let Some(v) = v {
-                                setter.begin_set_parameter(&params.input_pad_db);
-                                setter.set_parameter(&params.input_pad_db, v as f32);
-                                setter.end_set_parameter(&params.input_pad_db);
-                            }
-                            params.input_pad_db.value() as f64
-                        }));
-                    });
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(110.0);
-                        footswitch(ui, setter, &params.fsw2, &format!("FSW 2: {}", meta.as_ref().map(|m| if m.fsw2.is_empty() { "-" } else { m.fsw2.as_str() }).unwrap_or("-")), true);
-                        ui.add_space(60.0);
-                        footswitch(ui, setter, &params.engaged, if params.engaged.value() { "FSW 1: ON" } else { "FSW 1: bypass" }, false);
-                    });
-                    ui.separator();
-                    let cpu = f32::from_bits(shared.cpu_bits.load(Ordering::Relaxed));
-                    let lat = shared.latency_samples.load(Ordering::Relaxed) as f32 / shared.sample_rate() * 1000.0;
-                    ui.label(format!(
-                        "latency {lat:.2} ms (modelled)   CPU on this computer {:.2}%   device estimate ~{:.0}% (assumed, not measured)   heap ops in process: {}",
-                        cpu / 15.0 * 100.0,
-                        cpu * 100.0,
-                        shared.allocs.load(Ordering::Relaxed)
-                    ));
-                    ui.label(egui::RichText::new(shared.status.lock().map(|s| s.clone()).unwrap_or_default()).weak());
-                    if let Some(m) = &meta {
-                        ui.label(egui::RichText::new(&m.description).size(12.0));
-                    }
-                });
-            },
-        )
+        window::create(self.params.clone(), self.shared.clone())
     }
 
     pub fn initialize<P: Plugin>(&mut self, config: &BufferConfig, context: &mut impl InitContext<P>) -> bool {
@@ -488,6 +314,21 @@ impl Core {
         self.in_r[..n].copy_from_slice(&right[..n]);
         pedal.process(&self.in_l[..n], &self.in_r[..n], &mut left[..n], &mut right[..n]);
 
+        if self.params.editor_state.is_open() {
+            let every = (self.shared.sample_rate() / 60.0).max(1.0) as u32;
+            let hears_right = self.params.right_input.value();
+            for i in 0..n {
+                let input = self.in_l[i].abs().max(if hears_right { self.in_r[i].abs() } else { 0.0 });
+                let (a, b, count) = self.levels;
+                self.levels = (a.max(input), b.max(left[i].abs()).max(right[i].abs()), count + 1);
+                if self.levels.2 >= every {
+                    self.shared.scope.push(self.levels.0, self.levels.1);
+                    self.levels = (0.0, 0.0, 0);
+                }
+            }
+        }
+
+        self.shared.poisoned.store(pedal.effect().poisoned(), Ordering::Relaxed);
         let cpu = pedal.cpu();
         self.shared.cpu_bits.store(cpu.device_estimate.to_bits(), Ordering::Relaxed);
         self.shared.allocs.store(pedal.effect().rt_allocs() as u32, Ordering::Relaxed);
@@ -673,5 +514,37 @@ mod tests {
         assert_eq!(core.shared.outgoing.lock().unwrap().len(), 1);
         core.shared.drain_outgoing();
         assert!(core.shared.outgoing.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_picture_keeps_the_latest_levels_in_order() {
+        let scope = Scope::new();
+        for i in 0..SCOPE_LEN + 10 {
+            scope.push(i as f32, -(i as f32));
+        }
+        assert_eq!(scope.get(0), (10.0, -10.0));
+        assert_eq!(scope.get(SCOPE_LEN - 1), ((SCOPE_LEN + 9) as f32, -((SCOPE_LEN + 9) as f32)));
+    }
+
+    #[test]
+    fn the_window_knows_which_knobs_the_expression_pedal_replaces() {
+        let replaced = |id: &str| -> Vec<usize> {
+            let metas = openstomp_host::builtin_metas();
+            let meta = metas.iter().find(|m| m.id == id).expect("built in");
+            (0..4).filter(|&i| window::pedal_replaces(meta, i)).collect()
+        };
+        assert_eq!(replaced("echo"), [3]);
+        assert_eq!(replaced("tremolo"), [0]);
+        assert_eq!(replaced("wah"), [0]);
+        assert!(replaced("overdrive").is_empty());
+    }
+
+    #[test]
+    fn values_read_and_type_as_percent_and_db() {
+        let p = PedalParams::default();
+        assert_eq!(p.knob1.normalized_value_to_string(0.5, true), "50 %");
+        assert_eq!(p.knob1.string_to_normalized_value("25"), Some(0.25));
+        assert_eq!(p.knob1.string_to_normalized_value("25 %"), Some(0.25));
+        assert_eq!(p.input_pad_db.string_to_normalized_value("-10 dB"), Some(0.5));
     }
 }

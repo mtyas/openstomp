@@ -41,6 +41,10 @@ cd crates/openstomp-vst3
 cargo xtask bundle openstomp-vst3 --release        # VST3 in the same bundled folder
 ```
 
+The window is the pedal, and scales when you drag its corner. Drag, scroll or type any value (Shift for
+fine steps, double-click for the default, right-click for a menu). Controls the firmware doesn't use, or
+the expression pedal has taken over, are drawn faintly. The picture shows the last four seconds in and out.
+
 Windows note: if the linker fails with LNK1104 on a long path, set `target-dir` in
 `.cargo/config.toml` to a short folder.
 
